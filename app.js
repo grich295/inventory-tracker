@@ -1546,8 +1546,7 @@
       <div class="grid cards" style="margin-top:1rem"><div class="card"><div class="muted">Overall stock</div><div class="stat">${qty(overall)}</div></div>${locCards||'<div class="card">No active locations yet.</div>'}</div>`;
   }
 
-  function completedMonthWindows(count=3) {
-    const now=new Date();
+  function completedMonthWindows(count=3, now=new Date()) {
     const out=[];
     for(let back=count;back>=1;back--){
       const start=new Date(now.getFullYear(),now.getMonth()-back,1);
@@ -1560,12 +1559,20 @@
     return out;
   }
 
-  function suggestedOrderRows() {
-    const months=completedMonthWindows(3);
+  function orderUsageWindows(now=new Date()) {
+    const start=new Date(now.getFullYear(),now.getMonth(),1);
+    return [...completedMonthWindows(2,now),{start,end:new Date(now.getTime()+1),label:start.toLocaleDateString(undefined,{month:'short',year:'numeric'})+' MTD'}];
+  }
+
+  function suggestedOrderRows(now=new Date()) {
+    const months=completedMonthWindows(3,now);
+    const visibleMonths=orderUsageWindows(now);
     return S.items.filter(i=>i.active).map(i=>{
-      const monthly=months.map(w=>S.transactions
+      const usageIn=w=>S.transactions
         .filter(t=>countsAsUsage(t)&&t.item_id===i.id&&new Date(t.occurred_at)>=w.start&&new Date(t.occurred_at)<w.end)
-        .reduce((a,t)=>a+num(t.quantity),0));
+        .reduce((a,t)=>a+num(t.quantity),0);
+      const monthly=months.map(usageIn);
+      const visibleUsage=[monthly[1],monthly[2],usageIn(visibleMonths[2])];
       const used3=monthly.reduce((a,v)=>a+v,0);
       const avg=used3/3;
       const current=itemTotal(i.id);
@@ -1574,7 +1581,7 @@
       // Requested is not stock on order; it is shown separately to avoid duplicate requests.
       const suggested=Math.max(0,Math.ceil(Math.max(0,avg-current-onOrder)-1e-9));
       const coverage=avg>0?(current+onOrder)/avg:null;
-      return {item:i,monthly,used3,avg,current,onOrder,requested,suggested,coverage,supplier:preferredSupplier(i.id)};
+      return {item:i,monthly,visibleUsage,used3,avg,current,onOrder,requested,suggested,coverage,supplier:preferredSupplier(i.id)};
     }).sort((a,b)=>b.suggested-a.suggested||b.avg-a.avg||a.item.name.localeCompare(b.item.name));
   }
 
@@ -1622,8 +1629,9 @@
   }
 
   function ordersHtml() {
-    const months=completedMonthWindows(3);
-    const all=suggestedOrderRows();
+    const now=new Date();
+    const months=orderUsageWindows(now);
+    const all=suggestedOrderRows(now);
     const needs=all.filter(r=>r.suggested>0);
     const totalSuggested=needs.reduce((a,r)=>a+r.suggested,0);
     const outstanding=S.purchaseOrders.filter(o=>['OPEN','PART_RECEIVED'].includes(o.status));
@@ -1658,7 +1666,7 @@
 
     const rows=all.map(r=>`<tr class="${r.suggested>0?'order-needed':'order-ok'}">
       <td data-item="${r.item.id}">${esc(r.item.name)}</td>
-      <td>${qty(r.monthly[0])}</td><td>${qty(r.monthly[1])}</td><td>${qty(r.monthly[2])}</td>
+      <td>${qty(r.visibleUsage[0])}</td><td>${qty(r.visibleUsage[1])}</td><td>${qty(r.visibleUsage[2])}</td>
       <td>${qty(r.avg)}</td><td>${qty(r.current)}</td><td>${r.requested>0?`<strong>${qty(r.requested)}</strong>`:'—'}</td><td>${r.onOrder>0?`<strong>${qty(r.onOrder)}</strong>`:'—'}</td>
       <td><strong>${r.suggested>0?qty(r.suggested):'—'}</strong></td>
       <td>${esc(r.supplier?.supplier_name||'—')}</td>
@@ -1671,7 +1679,7 @@
       <div class="actions"><button class="btn secondary" id="exportOrdersCsv">Download CSV</button><button class="btn" id="exportOrdersExcel">Download Excel</button></div>
     </div>
     <div class="grid cards" style="margin-top:1rem"><div class="card"><div class="muted">Items needing order</div><div class="stat">${needs.length}</div></div><div class="card"><div class="muted">Suggested units</div><div class="stat">${qty(totalSuggested)}</div></div><div class="card"><div class="muted">Requested (not ordered)</div><div class="stat">${qty(requestedUnits)}</div></div><div class="card"><div class="muted">Already on order</div><div class="stat">${qty(outstandingUnits)}</div></div><div class="card"><div class="muted">Usage period</div><div style="font-weight:800;margin-top:.45rem">${esc(months.map(m=>m.label).join(' · '))}</div></div></div>
-    <div class="card" style="margin-top:1rem"><h3>Suggested orders</h3><p class="muted">Tap an item to open it. Admins/managers can record a request first, then confirm it as ordered. Requested quantities are not included in On Order.</p><div class="table-wrap"><table><thead><tr><th>Item</th><th>${esc(months[0].label)}</th><th>${esc(months[1].label)}</th><th>${esc(months[2].label)}</th><th>Avg / month</th><th>In stock</th><th>Requested</th><th>On order</th><th>Suggested</th><th>Supplier</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="11">No active items.</td></tr>'}</tbody></table></div></div>`;
+    <div class="card" style="margin-top:1rem"><h3>Suggested orders</h3><p class="muted">MTD means month to date. Tap an item to open it. Admins/managers can record a request first, then confirm it as ordered. Requested quantities are not included in On Order.</p><div class="table-wrap"><table><thead><tr><th>Item</th><th>${esc(months[0].label)}</th><th>${esc(months[1].label)}</th><th>${esc(months[2].label)}</th><th>Avg / completed month</th><th>In stock</th><th>Requested</th><th>On order</th><th>Suggested</th><th>Supplier</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="11">No active items.</td></tr>'}</tbody></table></div></div>`;
   }
 
   function reportTransactions() {
@@ -3485,10 +3493,11 @@ Keep this file somewhere secure.
 
 
   function orderExportRows(includeZero=false) {
-    const months=completedMonthWindows(3);
-    const list=suggestedOrderRows().filter(r=>includeZero||r.suggested>0);
-    const rows=[['Item','Item code',months[0].label,months[1].label,months[2].label,'3-month usage','Average monthly usage','Current overall stock','Requested (not ordered)','On order','Suggested order','Preferred supplier','Supplier ref']];
-    list.forEach(r=>rows.push([r.item.name,r.item.item_code,r.monthly[0],r.monthly[1],r.monthly[2],r.used3,Number(r.avg.toFixed(3)),r.current,r.requested,r.onOrder,r.suggested,r.supplier?.supplier_name||'',r.supplier?.supplier_ref||'']));
+    const now=new Date();
+    const months=orderUsageWindows(now);
+    const list=suggestedOrderRows(now).filter(r=>includeZero||r.suggested>0);
+    const rows=[['Item','Item code',months[0].label,months[1].label,months[2].label,'Usage in 3 completed months','Average per completed month','Current overall stock','Requested (not ordered)','On order','Suggested order','Preferred supplier','Supplier ref']];
+    list.forEach(r=>rows.push([r.item.name,r.item.item_code,r.visibleUsage[0],r.visibleUsage[1],r.visibleUsage[2],r.used3,Number(r.avg.toFixed(3)),r.current,r.requested,r.onOrder,r.suggested,r.supplier?.supplier_name||'',r.supplier?.supplier_ref||'']));
     return rows;
   }
 
