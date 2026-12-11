@@ -2055,7 +2055,7 @@
           : `<button class="btn danger small" data-user-disable="${p.id}">Disable</button>`;
       return `<tr><td class="user-identity">${esc(p.display_name)}<div class="muted">${esc(p.email||'')}</div></td><td data-label="Role">${esc(roleLabel(p.role))}</td><td data-label="Status">${p.active===false?'<span class="badge muted">Disabled</span>':'<span class="badge good">Active</span>'}</td><td data-label="Change role"><select data-role-user="${p.id}" ${p.id===S.profile.id?'disabled':''}><option value="staff" ${p.role==='staff'?'selected':''}>User</option><option value="manager" ${p.role==='manager'?'selected':''}>Manager</option><option value="admin" ${p.role==='admin'?'selected':''}>Admin</option></select></td><td data-label="Account"><div class="actions user-actions">${access}<button class="btn ghost small" data-user-email="${p.id}">Change email</button></div></td></tr>`;
     }).join('');
-    return `<div class="split"><div class="card"><h2>Users</h2><p class="muted">Correct a registered email without deleting the account. Password, role and stock history are preserved. Disable users instead of deleting them when they leave.</p><div class="table-wrap users-table-wrap"><table class="users-table"><thead><tr><th>Name / email</th><th>Role</th><th>Status</th><th>Change role</th><th>Account</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    return `<div class="split"><div class="card"><h2>Users</h2><button id="securityHealthOpen" type="button" class="btn ghost">Security &amp; System Health</button><p class="muted">Correct a registered email without deleting the account. Password, role and stock history are preserved. Disable users instead of deleting them when they leave.</p><div class="table-wrap users-table-wrap"><table class="users-table"><thead><tr><th>Name / email</th><th>Role</th><th>Status</th><th>Change role</th><th>Account</th></tr></thead><tbody>${rows}</tbody></table></div></div>
       <div class="card"><h2>Invite user</h2><p class="muted">The invited person receives an email and must set their own password before entering the tracker. The v7.4.1 invite-user Edge Function must be deployed in Supabase.</p><form id="inviteForm"><label>Name</label><input id="inviteName" required><label>Email</label><input id="inviteEmail" type="email" required><label>Role</label><select id="inviteRole"><option value="staff">User</option><option value="manager">Manager</option><option value="admin">Admin</option></select><div class="actions"><button class="btn" type="submit">Send invite</button></div></form></div></div>`;
   }
 
@@ -3512,6 +3512,8 @@ Keep this file somewhere secure.
   }
 
   function bindUsers() {
+    const health=document.getElementById('securityHealthOpen');
+    if(health&&canAdmin())health.onclick=()=>void import('./security-health.js').then(module=>module.openSecurityHealth(sb,'inventory'));
     const invoke=async body=>{
       const {data,error}=await sb.functions.invoke('invite-user',{body});
       if(error||data?.error) throw new Error(parseError(error||data?.error));
