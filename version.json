@@ -1,6 +1,6 @@
 {
-  "version": "8.7.21",
-  "build_id": "v8721-photo-learning-20261016",
+  "version": "8.7.22",
+  "build_id": "v8722-security-20261210",
   "clean": true,
-  "notes": "Tighter photo-similarity suggestions with clear uncertainty labels and manual full-inventory correction, allowing managers to save verified extra reference photos for previously unrecognized products. Extra photos now have direct add/manage, count and previews; full backups include references."
+  "notes": "Update SheetJS, validate its browser asset with subresource integrity, and add search indexing exclusion."
 }
