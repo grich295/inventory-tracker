@@ -55,7 +55,7 @@ export function openSecurityHealth(client,app){
    }
    list.append(item);
   }
-  body.append(list,node('p','Unverified here: sign-in policy, device firmware, backup recovery, notification delivery and API access. Checks run on request. Background alerts are pending.'));
+  body.append(list,node('p','Unverified here: sign-in policy, device firmware, backup recovery, notification delivery and API access. Core checks run daily and on request. Background notifications are pending.'));
   const recent=node('details');
   recent.append(node('summary','Check history'));
   const historyList=node('ul');
