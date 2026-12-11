@@ -1,0 +1,14 @@
+{
+  "name": "inventory-runtime-audit",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0",
+    "chart.js": "4.4.7",
+    "html5-qrcode": "2.3.8",
+    "jsqr": "1.4.0",
+    "jszip": "3.10.1",
+    "qrcodejs": "1.0.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  }
+}

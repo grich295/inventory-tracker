@@ -1,6 +1,6 @@
 {
-  "version": "8.7.22",
-  "build_id": "v8722-security-20261210",
+  "version": "8.7.23",
+  "build_id": "v8723-browser-dependency-integrity-20261211",
   "clean": true,
-  "notes": "Update SheetJS, validate its browser asset with subresource integrity, and add search indexing exclusion."
+  "notes": "Pin browser dependencies, verify script integrity and audit the locked runtime package versions."
 }
