@@ -1,0 +1,25 @@
+name: Inventory security and regression checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '24 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          path: inventory-tracker
+          persist-credentials: false
+      - run: npm audit --audit-level=high --ignore-scripts
+        working-directory: inventory-tracker
+      - run: node --test inventory-tracker/tests/*.test.cjs
