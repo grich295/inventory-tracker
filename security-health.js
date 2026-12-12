@@ -48,6 +48,20 @@ export function securityDeliveryEvidence(value){
  return {available:true,rows};
 }
 
+export function securityPreference(value,app){
+ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ if(!value||!['energy','inventory','safety'].includes(app)||value.app!==app||
+  typeof value.site!=='string'||!uuid.test(value.site)||typeof value.user!=='string'||!uuid.test(value.user)||
+  !Number.isSafeInteger(value.eligible)||!Number.isSafeInteger(value.enabled)||
+  value.eligible<0||value.enabled<0||value.enabled>value.eligible)return null;
+ return {app,site:value.site,user:value.user,eligible:value.eligible,enabled:value.enabled};
+}
+export function securityPreferenceMutation(preference,app,enabled){
+ const p=securityPreference(preference,app);
+ if(!p||typeof enabled!=='boolean'||(enabled&&p.eligible===0))return null;
+ return {p_app:app,p_expected_site:p.site,p_expected_user:p.user,p_enabled:enabled};
+}
+
 function node(tag,text){
  const element=document.createElement(tag);
  if(text!==undefined)element.textContent=text;
@@ -73,9 +87,44 @@ export function openSecurityHealth(client,app){
  document.body.append(dialog);
  dialog.showModal();
 
- function render(history,delivery){
+ function renderPreference(value){
+  const section=node('section');
+  section.append(node('h3','Security phone alerts'));
+  body.append(section);
+  const pref=securityPreference(value,app);
+  if(!pref){section.append(node('p','Security notification settings unavailable. No settings changed.'));return;}
+  section.append(node('p',pref.enabled+' of '+pref.eligible+' eligible registered subscriptions enabled. New subscriptions are not automatically enrolled.'));
+  section.append(node('p',app==='energy'?'Uses your existing Inventory phone subscription. Security alerts are enabled separately.':'Uses your existing phone subscriptions. Security alerts are enabled separately.'));
+  const enable=node('button','Enable on my registered phones');enable.type='button';
+  const disable=node('button','Turn off my security alerts');disable.type='button';
+  enable.disabled=pref.eligible===0||pref.enabled===pref.eligible;
+  const message=node('p');message.setAttribute('role','status');
+  section.append(enable,' ',disable,message);
+  let saving=false;
+  async function save(enabled){
+   if(saving||recheck.disabled||!dialog.open)return;
+   const args=securityPreferenceMutation(pref,app,enabled);
+   if(!args)return;
+   saving=true;enable.disabled=true;disable.disabled=true;recheck.disabled=true;
+   message.textContent='Saving security alert preference…';
+   try{
+    const {data,error}=await client.rpc('tracker_security_alert_opt_in_v1',args);
+    if(!dialog.open||!section.isConnected)return;
+    const next=securityPreference(data,app);
+    if(error||!next||next.site!==pref.site||next.user!==pref.user)throw Error('Unverified response');
+    section.replaceChildren(node('h3','Security phone alerts'),node('p','Saved: '+next.enabled+' of '+next.eligible+' eligible registered subscriptions enabled. Reopen this page to change settings again.'));
+   }catch{
+    if(dialog.open&&section.isConnected)message.textContent='Save not verified. Reopen Security & System Health to check the saved preference.';
+   }finally{if(dialog.open&&section.isConnected)recheck.disabled=false;}
+  }
+  enable.addEventListener('click',()=>void save(true));
+  disable.addEventListener('click',()=>void save(false));
+ }
+
+ function render(history,delivery,preference){
   const latest=history[0];
   body.replaceChildren();
+  renderPreference(preference);
   if(!latest)return;
   const evidence=securityHealthEvidence(history);
   const stale=!evidence.fresh;
@@ -140,7 +189,7 @@ export function openSecurityHealth(client,app){
    if(!dialog.open)return;
    if(error){body.replaceChildren();status.textContent=error.code==='42501'?'Administrator access is required.':'Checks could not be loaded. Try again.';recheck.disabled=error.code==='42501';return;}
    const history=Array.isArray(data?.history)?data.history:[];
-   render(history,data?.delivery);
+   render(history,data?.delivery,data?.notification_preference);
    status.textContent=history.length?'':'No checks recorded yet. Select Recheck issues.';
    recheck.disabled=false;
   }catch{
