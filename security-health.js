@@ -24,6 +24,30 @@ export function securityHealthEvidence(history,now=Date.now()){
  return {fresh,complete,counts,level,recovered};
 }
 
+// Provider acknowledgement is distinct from phone receipt. No new RPC or polling.
+export function securityDeliveryEvidence(value){
+ if(!Array.isArray(value)||value.length>20)return {available:false,rows:[]};
+ const counts=['waiting','provider_accepted','failed','unknown','suppressed'];
+ const rows=[];
+ for(const item of value){
+  if(!item||!['row-security','anonymous-grants'].includes(item.check_key)||
+    !['opened','escalated','recovered'].includes(item.event_kind)||
+    typeof item.source_checked_at!=='string'||!Number.isFinite(Date.parse(item.source_checked_at))||
+    !counts.every(k=>Number.isSafeInteger(item[k])&&item[k]>=0))return {available:false,rows:[]};
+  const total=counts.reduce((sum,k)=>sum+item[k],0);
+  if(!Number.isSafeInteger(total))return {available:false,rows:[]};
+  if(item.routed_at===null){
+   if(item.recipient_count!==null||total!==0)return {available:false,rows:[]};
+  }else if(typeof item.routed_at!=='string'||!Number.isFinite(Date.parse(item.routed_at))||
+    !Number.isSafeInteger(item.recipient_count)||item.recipient_count<0||item.recipient_count!==total)return {available:false,rows:[]};
+  rows.push({check:item.check_key==='row-security'?'Row-level security':'Anonymous table grants',event:item.event_kind,at:item.source_checked_at,
+   summary:item.routed_at===null?'Waiting for recipient selection':total===0?'No recipients or event expired':
+    item.waiting+' waiting · '+item.provider_accepted+' provider accepted · '+item.failed+' failed · '+item.unknown+' unconfirmed · '+item.suppressed+' suppressed',
+   attention:item.routed_at===null||total===0||item.failed>0||item.unknown>0||item.suppressed>0});
+ }
+ return {available:true,rows};
+}
+
 function node(tag,text){
  const element=document.createElement(tag);
  if(text!==undefined)element.textContent=text;
@@ -49,7 +73,7 @@ export function openSecurityHealth(client,app){
  document.body.append(dialog);
  dialog.showModal();
 
- function render(history){
+ function render(history,delivery){
   const latest=history[0];
   body.replaceChildren();
   if(!latest)return;
@@ -83,6 +107,21 @@ export function openSecurityHealth(client,app){
    list.append(item);
   }
   body.append(list,node('p','Unverified here: sign-in policy, device firmware, backup recovery, notification delivery and API access. Core checks are scheduled daily and available on request. Phone/background notification delivery has not been verified.'));
+  const deliveryEvidence=securityDeliveryEvidence(delivery);
+  const deliverySection=node('details');deliverySection.append(node('summary','Security notification status'));
+  deliverySection.append(node('p','Provider acceptance is not proof of receipt on a phone. Background delivery has not been verified.'));
+  if(!deliveryEvidence.available)deliverySection.append(node('p','Delivery records unavailable or unverified.'));
+  else if(!deliveryEvidence.rows.length)deliverySection.append(node('p','No security notification events recorded.'));
+  else{
+   const entries=node('ul');
+   for(const row of deliveryEvidence.rows){
+    const item=node('li',new Date(row.at).toLocaleString('en-GB',{timeZone:'Europe/London'})+' UK · '+row.check+' · '+row.event+' · '+row.summary);
+    if(row.attention)item.style.color=colors.amber;
+    entries.append(item);
+   }
+   deliverySection.append(entries);
+  }
+  body.append(deliverySection);
   const recent=node('details');
   recent.append(node('summary','Check history'));
   const historyList=node('ul');
@@ -101,7 +140,7 @@ export function openSecurityHealth(client,app){
    if(!dialog.open)return;
    if(error){body.replaceChildren();status.textContent=error.code==='42501'?'Administrator access is required.':'Checks could not be loaded. Try again.';recheck.disabled=error.code==='42501';return;}
    const history=Array.isArray(data?.history)?data.history:[];
-   render(history);
+   render(history,data?.delivery);
    status.textContent=history.length?'':'No checks recorded yet. Select Recheck issues.';
    recheck.disabled=false;
   }catch{
