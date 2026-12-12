@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {securityPreference as pref,securityPreferenceMutation as mutation} from '../security-health.js';
+const u='00000000-0000-4000-8000-000000000001',s='00000000-0000-4000-8000-000000000002';
+const p={app:'energy',site:s,user:u,eligible:2,enabled:1};
+assert.deepEqual(pref(p,'energy'),p);
+assert.equal(pref(undefined,'energy'),null);
+assert.equal(pref(p,'safety'),null);
+assert.equal(pref({...p,app:'unknown'},'unknown'),null);
+for(const patch of [{site:'bad'},{user:null},{eligible:-1},{enabled:-1},{eligible:'2'},{enabled:3},{enabled:1.5}])assert.equal(pref({...p,...patch},'energy'),null);
+assert.equal(mutation(p,'energy','true'),null);
+assert.equal(mutation(p,'safety',true),null);
+assert.equal(mutation({...p,eligible:0,enabled:0},'energy',true),null);
+assert.deepEqual(mutation(p,'energy',true),{p_app:'energy',p_expected_site:s,p_expected_user:u,p_enabled:true});
+assert.equal(mutation({...p,eligible:0,enabled:0},'energy',false).p_enabled,false);

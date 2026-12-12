@@ -20,6 +20,12 @@ jobs:
         with:
           path: inventory-tracker
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - run: npm audit --audit-level=high --ignore-scripts
         working-directory: inventory-tracker
       - run: node --test inventory-tracker/tests/*.test.cjs
+      - name: Run security health regression tests
+        run: npm run test:security-health
+        working-directory: inventory-tracker

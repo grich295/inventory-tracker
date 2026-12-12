@@ -1,6 +1,6 @@
 {
-  "version": "8.7.23",
-  "build_id": "v8723-browser-dependency-integrity-20261211",
+  "version": "8.7.24",
+  "build_id": "v8724-security-health-20261212",
   "clean": true,
-  "notes": "Pin browser dependencies, verify script integrity and audit the locked runtime package versions."
+  "notes": "Core security evidence, opt-in phone alerts and delivery status; handset verification separate."
 }

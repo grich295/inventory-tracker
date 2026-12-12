@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
+import {runIndependentSecurityCycle} from "./security-dispatch.mjs";
 
 type Candidate = {
   subscription_id: string;
@@ -62,6 +63,7 @@ Deno.serve(async (req: Request) => {
     vapidPrivate
   );
 
+  try {
   const { data:candidateRows, error:candidateError } = await sb.rpc("inventory_push_candidates_v872");
   if (candidateError) return json({error:candidateError.message},500);
   const candidates = (candidateRows || []) as Candidate[];
@@ -193,4 +195,10 @@ Deno.serve(async (req: Request) => {
   }
 
   return json({ok:true,candidates:candidates.length,sent,skipped,failed,disabled});
+  } finally {
+    // The existing authenticated hourly scheduler runs stock alerts first.
+    // A security queue failure cannot change the stock result or trigger a duplicate stock alert.
+    const result=await runIndependentSecurityCycle({client:sb,apps:["energy","inventory"],send:(sub,body,opts)=>webpush.sendNotification(sub,body,opts)});
+    if(!result.ok)console.warn("Security notification cycle unavailable");
+  }
 });
