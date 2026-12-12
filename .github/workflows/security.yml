@@ -23,3 +23,6 @@ jobs:
       - run: npm audit --audit-level=high --ignore-scripts
         working-directory: inventory-tracker
       - run: node --test inventory-tracker/tests/*.test.cjs
+      - name: Run security health regression tests
+        run: npm run test:security-health
+        working-directory: inventory-tracker
