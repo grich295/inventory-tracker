@@ -10,5 +10,8 @@
     "jszip": "3.10.1",
     "qrcodejs": "1.0.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "scripts": {
+    "test:security-health": "node tests/security-health-evidence.test.mjs"
   }
 }
