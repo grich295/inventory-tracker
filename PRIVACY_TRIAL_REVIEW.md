@@ -20,3 +20,7 @@ This application is being trialled as an internal workplace tool. Work email add
 - Inventory personal data fields, logs, exports and processors; verify server-side access boundaries using synthetic accounts, sign-out and shared-device behaviour. Never collect production staff data for this review.
 - Confirm controller/contact, purposes and lawful bases, recipients, transfers, retention and applicable rights with the organisation's existing policies. Confirm authorised trial use of real data; use synthetic records otherwise.
 - Finalise an accurate privacy and cookie notice, link before login and in the app, and run relevant tests before publication. Do not change authentication, delete historical records or add consent gates merely because this review exists.
+
+## Remediation and historical data check — 13 December 2026
+
+PR #9 (v8.7.25) merged at 1e836759f40e53a42c5154b45001751e04de3a29; regression and locked-dependency audit passed, and Pages deployment run 49116489873 succeeded. Shared database migration 20261213143124 ignores optional legacy user-agent input while preserving push registration access checks and function grants. Aggregate-only review found one remaining historical nonempty optional user-agent value. Table RLS is enabled; the only authenticated policy is site-scoped self SELECT, with no direct client write policy. No individual data was retrieved or deleted. Independent live HTTP check unavailable from this session; authenticated browser verification and organisational retention/notice confirmation remain outstanding.
