@@ -1,6 +1,6 @@
 {
-  "version": "8.7.24",
-  "build_id": "v8724-security-health-20261212",
+  "version": "8.7.25",
+  "build_id": "v8725-privacy-minimisation-20261213",
   "clean": true,
-  "notes": "Core security evidence, opt-in phone alerts and delivery status; handset verification separate."
+  "notes": "Stop sending optional browser identification with phone notification registration; retain notification and access functionality."
 }
