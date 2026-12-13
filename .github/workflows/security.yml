@@ -12,7 +12,8 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  dependency-audit:
+    name: Locked dependency audit
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -23,8 +24,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm audit --audit-level=high --ignore-scripts
+      - run: npm audit --package-lock-only --audit-level=high --ignore-scripts
         working-directory: inventory-tracker
+  regression:
+    name: Application and security health regressions
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          path: inventory-tracker
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - run: node --test inventory-tracker/tests/*.test.cjs
       - name: Run security health regression tests
         run: npm run test:security-health
