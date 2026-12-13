@@ -577,7 +577,7 @@
       p_endpoint:json.endpoint,
       p_p256dh:json.keys?.p256dh||'',
       p_auth:json.keys?.auth||'',
-      p_user_agent:navigator.userAgent||null
+      p_user_agent:null
     });
     if(error)throw error;
     await refreshPushStatus();
