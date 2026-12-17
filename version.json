@@ -1,6 +1,6 @@
 {
-  "version": "8.7.25",
-  "build_id": "v8725-privacy-minimisation-20261213",
+  "version": "8.7.26",
+  "build_id": "v8726-inventory-navigation-bins",
   "clean": true,
-  "notes": "Stop sending optional browser identification with phone notification registration; retain notification and access functionality."
+  "notes": "Synchronise stock bin defaults and source selection; repair filtered item and paint variant navigation."
 }
