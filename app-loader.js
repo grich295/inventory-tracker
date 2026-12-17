@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const VERSION='8.7.25';
+  const VERSION='8.7.26';
   window.INVENTORY_BUILD_VERSION=VERSION;
   const PAINT_SIZE_OPTIONS=[0.25,0.5,0.75,1,2.5,5,7.5,10,12,15,20];
   let paintClient=null;
@@ -16,7 +16,7 @@
   function loadBase(){
     return new Promise((resolve,reject)=>{
       const s=document.createElement('script');
-      s.src='app.js?v=8725';
+      s.src='app.js?v=8726';
       s.onload=resolve;
       s.onerror=()=>reject(new Error('Could not load Inventory Tracker base app.'));
       document.head.appendChild(s);
@@ -229,8 +229,8 @@
 
   async function enhanceStockActionForm(form){
     if(!form||form.dataset.paintStock858)return;form.dataset.paintStock858='pending';
-    let item=currentItemId?await itemById(currentItemId):null;
-    if(!item&&currentItemCode)item=await itemByCode(currentItemCode);
+    const item=await itemById(form.dataset.itemId);
+    if(!form.isConnected)return;
     if(!item){form.dataset.paintStock858='none';addStepper(form,document.getElementById('actionQty'),false);return;}
     const paint=isPaintCategory(item.category)&&Number(item.container_size_litres)>0;
     const input=document.getElementById('actionQty')||document.getElementById('newQty');
@@ -252,11 +252,12 @@
     const modal=document.querySelector('.modal');
     const stockBtn=modal?.querySelector('[data-stock-action]');if(!modal||!stockBtn)return;
     const code=clean(modal.querySelector('header .muted')?.textContent||'').replace(/\s*·\s*Archived\s*$/i,'').trim();
-    const key=`${currentItemId||''}:${code}`;if(!code||lastDetailKey===key||modal.dataset.paintDetail858)return;
+    const id=modal.querySelector('[data-item-detail-id]')?.dataset.itemDetailId;
+    if(!id||modal.dataset.paintDetail858)return;
     modal.dataset.paintDetail858='pending';
-    let item=currentItemId?await itemById(currentItemId):null;if(!item||item.item_code!==code)item=await itemByCode(code);
+    const item=await itemById(id);if(!modal.isConnected)return;
     if(!item){modal.dataset.paintDetail858='none';return}
-    currentItemId=item.id;currentItemCode=item.item_code;lastDetailKey=key;
+    
     if(!(isPaintCategory(item.category)&&Number(item.container_size_litres)>0)){modal.dataset.paintDetail858='no';return}
     modal.dataset.paintDetail858='yes';
     const size=Number(item.container_size_litres);
@@ -400,20 +401,15 @@
 
   async function openVariantInBase859(id){
     variantModalClose859();
-    document.querySelector('.modal .close')?.click();
-    const items=await variantItems859(),target=items.find(x=>sameId(x.id,id));if(!target)return;
-    const nav=document.querySelector('[data-page="items"]');if(nav)nav.click();
-    await new Promise(r=>setTimeout(r,120));
-    const search=document.getElementById('itemSearch');if(search){search.value=target.item_code;search.dispatchEvent(new Event('input',{bubbles:true}));}
-    await new Promise(r=>setTimeout(r,100));
-    const row=document.querySelector(`[data-item="${String(id)}"]`);if(row)row.click();else notify(`Variant ${target.item_code} is ready. Search for it under Items.`);
+    document.dispatchEvent(new CustomEvent('inventory:open-item',{detail:{id:String(id)}}));
   }
 
   async function enhanceVariantDetail859(){
     const modal=document.querySelector('.modal'),stockBtn=modal?.querySelector('[data-stock-action]');if(!modal||!stockBtn||modal.querySelector('.variant-family-859'))return;
     const code=clean(modal.querySelector('header .muted')?.textContent||'').replace(/\s*·\s*Archived\s*$/i,'').trim();if(!code)return;
-    const items=await variantItems859(),item=items.find(x=>x.item_code===code);if(!item||!isPaintCategory(item.category)||!(Number(item.container_size_litres)>0))return;
+    const items=await variantItems859(),item=items.find(x=>sameId(x.id,modal.querySelector('[data-item-detail-id]')?.dataset.itemDetailId));if(!modal.isConnected)return;if(!item||!isPaintCategory(item.category)||!(Number(item.container_size_litres)>0))return;
     const root=variantRoot859(item,items),family=variantFamily859(item,items),balances=await variantBalances859(family.map(x=>x.id));
+    if(!modal.isConnected||modal.querySelector('.variant-family-859'))return;
     const totalLitres=family.reduce((a,x)=>a+(balances.get(x.id)||0)*Number(x.container_size_litres||0),0);
     const canManage=!!modal.querySelector('#editItemBtn');
     const panel=document.createElement('div');panel.className='card variant-family-859';panel.innerHTML=`
