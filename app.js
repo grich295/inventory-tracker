@@ -139,7 +139,7 @@
     S.page=page;
     try{history.replaceState(history.state||{},'',location.pathname);}catch(_){}
   }
-  function navigatePage(page,{replace=false}={}) {
+  function navigatePage(page,{replace=false,keepItemFilters=false}={}) {
     if(!page) return;
     const previousPage=S.page;
     if(effectiveRole()==='staff'){
@@ -147,12 +147,19 @@
       if(blocked.includes(page)||(page==='stocktake'&&!assignedOpenStocktake()))page='dashboard';
     }
     const modal=document.getElementById('modalBackdrop');
-    if(modal) modal.remove();
+    if(modal){
+      closeModal(true);
+      // Replace the modal entry rather than leaving an empty modal in Back history.
+      if(history.state?.modal) replace=true;
+    }
+    if(page==='items'&&!keepItemFilters){
+      S.search='';S.categoryFilter='';S.locationFilter='';S.showArchived=false;
+    }
     S.page=page;
     S.selectedItemId=null;
     const state=navState({modal:false});
     if(replace) history.replaceState(state,'',location.href);
-    else history.pushState(state,'',location.href);
+    else if(previousPage!==page||history.state?.modal) history.pushState(state,'',location.href);
     render();
     if((previousPage==='scan'||previousPage==='stocktake')&&S.page!==previousPage) flushLiveRefreshSoon();
   }
@@ -286,14 +293,13 @@
     const hasOption=[...loc.options].some(o=>o.value===p.location_name);
     if(!hasOption) return false;
     loc.value=p.location_name;
-    // Refresh the location first, then actively sync the bin helper so the
-    // dropdown visibly selects the item's default bin.
+    // Apply the exact stored position synchronously, including an unallocated bin.
     loc.dispatchEvent(new Event('change',{bubbles:true}));
-    setTimeout(()=>{
-      bin.value=effectiveBinCode(p)||'';
-      bin.dispatchEvent(new Event('input',{bubbles:true}));
-      bin.dispatchEvent(new Event('change',{bubbles:true}));
-    },0);
+    bin.value=effectiveBinCode(p)||'';
+    const preset=document.getElementById(binInputId+'Preset');
+    if(preset&&!preset.hidden){preset.value=bin.value;bin.hidden=true;}
+    bin.dispatchEvent(new Event('input',{bubbles:true}));
+    bin.dispatchEvent(new Event('change',{bubbles:true}));
     return true;
   }
   const itemTotal = itemId => S.balances.filter(b => b.item_id === itemId).reduce((a,b) => a + num(b.quantity), 0);
@@ -3046,7 +3052,7 @@ Keep this file somewhere secure.
     const v=value.trim().toLowerCase();
     const exact=S.items.find(i=>i.active && [i.qr_value,i.item_code,i.name].some(x=>String(x||'').trim().toLowerCase()===v));
     if(exact) return openItem(exact.id);
-    S.search=value; setNotice('No exact QR match. Showing manual search results.','error'); navigatePage('items');
+    S.search=value; setNotice('No exact QR match. Showing manual search results.','error'); S.categoryFilter='';S.locationFilter='';S.showArchived=false;navigatePage('items',{keepItemFilters:true});
   }
 
   function bindItems() {
@@ -3062,7 +3068,7 @@ Keep this file somewhere secure.
   }
 
   function bindLocations() {
-    document.querySelectorAll('[data-location-stock]').forEach(b=>b.onclick=()=>{S.locationFilter=b.dataset.locationStock;S.search='';S.categoryFilter='';S.showArchived=false;navigatePage('items');});
+    document.querySelectorAll('[data-location-stock]').forEach(b=>b.onclick=()=>{S.locationFilter=b.dataset.locationStock;S.search='';S.categoryFilter='';S.showArchived=false;navigatePage('items',{keepItemFilters:true});});
     const b=document.getElementById('addLocationBtn'); if(b) b.onclick=openAddLocation;
     document.querySelectorAll('[data-rename-location]').forEach(btn=>btn.onclick=()=>openRenameLocation(btn.dataset.renameLocation));
     document.querySelectorAll('[data-delete-location]').forEach(btn=>btn.onclick=()=>openDeleteLocation(btn.dataset.deleteLocation));
@@ -3985,13 +3991,14 @@ Keep this file somewhere secure.
     S.selectedItemId=id;
     touchRecentItem(id).catch(()=>{});
     const photoUrl=await signedUrl('item-photos',i.primary_photo_path,3600);
+    if(S.selectedItemId!==id||!S.session)return;
     const pos=itemPositions(id), total=itemTotal(id), onOrder=itemOnOrder(id), requestedQty=itemRequested(id);
     const suppliers=suppliersForItem(id), itemOrders=openOrdersForItem(id), itemRequests=requestsForItem(id), pref=itemPref(id);
     const locationTotals=new Map();
     for(const b of pos){const l=byId(S.locations,b.location_id);if(!l)continue;const key=l.location_name;locationTotals.set(key,(locationTotals.get(key)||0)+num(b.quantity));}
     const recent=S.transactions.filter(t=>t.item_id===id).slice(0,25);
     const itemCategoryReview=canManage()?categoryReviewSuggestion(i):null;
-    showModal(`<header><div><h2>${esc(i.name)}</h2><div class="muted">${esc(i.item_code)} ${i.active?'':'· Archived'}</div></div><button class="close" data-close>×</button></header>
+    showModal(`<header data-item-detail-id="${esc(i.id)}"><div><h2>${esc(i.name)}</h2><div class="muted">${esc(i.item_code)} ${i.active?'':'· Archived'}</div></div><button class="close" data-close>×</button></header>
       <div class="split"><div>
         ${photoUrl?`<img class="photo zoomable" id="itemPhoto" src="${esc(photoUrl)}" alt="${esc(i.name)}" title="Tap to enlarge">`:''}
         <div id="itemAdditionalIdPhotos" class="item-additional-photos"><div class="muted">Checking saved identification photos…</div></div>
@@ -4053,6 +4060,11 @@ Keep this file somewhere secure.
   }
 
 
+  document.addEventListener('inventory:open-item',event=>{
+    const item=byId(S.items,event.detail?.id);
+    if(S.session&&!S.passwordMode&&item?.active) void openItem(item.id);
+  });
+
   function locationNameOptions(rows=activeLocations(), includeNone=false) {
     const opts=locationNames(rows).map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('');
     return `${includeNone?'<option value="">None</option>':''}${opts}`;
@@ -4075,19 +4087,18 @@ Keep this file somewhere secure.
       input.parentNode.insertBefore(preset,input);
     }
 
-    const defaultRefForCurrent=()=>{
-      if(!defaultPosition || !defaultPosition.active || defaultPosition.location_name!==locSel.value) return '';
-      return normalizeBin(effectiveBinCode(defaultPosition));
-    };
+    const defaultAtCurrent=()=>!!(defaultPosition?.active && defaultPosition.location_name===locSel.value);
+    const defaultRefForCurrent=()=>defaultAtCurrent()?normalizeBin(effectiveBinCode(defaultPosition)):'';
+
 
     const syncPresetFromInput=()=>{
       if(preset.hidden)return;
       const v=normalizeBin(input.value);
       const has=[...preset.options].some(o=>o.value===v);
-      if(has){
+      if(has && !(v===''&&preset.value==='__OTHER__'&&!input.hidden)){
         preset.value=v;
         input.hidden=true;
-      } else if(v){
+      } else if(v || preset.value==='__OTHER__'){
         const other=[...preset.options].some(o=>o.value==='__OTHER__');
         if(other){
           preset.value='__OTHER__';
@@ -4106,6 +4117,10 @@ Keep this file somewhere secure.
       const actualRefs=[...new Set(candidates.map(effectiveBinCode).filter(Boolean))].sort(naturalBinSort);
       const controlled=controlledBinPresetRefs(locSel.value);
       const defaultRef=defaultRefForCurrent();
+      const hasDefault=defaultAtCurrent()&&(!positiveOnly||candidates.some(l=>l.id===defaultPosition.id));
+      const exactRefs=[...new Set(candidates.map(effectiveBinCode))];
+      const automatic=hasDefault?defaultRef:positiveOnly&&exactRefs.length===1?exactRefs[0]:'';
+
 
       if(controlled){
         let refs;
@@ -4120,8 +4135,8 @@ Keep this file somewhere secure.
 
         const current=normalizeBin(input.value);
         preset.innerHTML=
-          `<option value="">No bin / Unallocated</option>`+
-          refs.map(r=>`<option value="${esc(r)}">${esc(r)}${defaultRef&&r===defaultRef?' (Default)':''}</option>`).join('')+
+          `<option value="">No bin / Unallocated${hasDefault&&!defaultRef?' (Default)':''}</option>`+
+          refs.map(r=>`<option value="${esc(r)}">${esc(r)}${hasDefault&&r===defaultRef?' (Default)':''}</option>`).join('')+
           (!positiveOnly?'<option value="__OTHER__">Other / manual entry</option>':'');
 
         preset.hidden=false;
@@ -4133,9 +4148,9 @@ Keep this file somewhere secure.
         } else if(current && !positiveOnly){
           preset.value='__OTHER__';
           input.hidden=false;
-        } else if(defaultRef && !positiveOnly && refs.includes(defaultRef)){
-          preset.value=defaultRef;
-          input.value=defaultRef;
+        } else if(automatic && refs.includes(automatic)){
+          preset.value=automatic;
+          input.value=automatic;
           input.hidden=true;
         } else {
           preset.value='';
@@ -4160,9 +4175,10 @@ Keep this file somewhere secure.
         preset.hidden=true;
         input.hidden=false;
         const refs=[...new Set([...actualRefs,...(defaultRef?[defaultRef]:[])])].sort(naturalBinSort);
-        list.innerHTML=refs.map(r=>`<option value="${esc(r)}"${defaultRef&&r===defaultRef?' label="Default"':''}></option>`).join('');
+        list.innerHTML=refs.map(r=>`<option value="${esc(r)}"${hasDefault&&r===defaultRef?' label="Default"':''}></option>`).join('');
         if(!input.value.trim()){
-          if(defaultRef) input.value=defaultRef;
+          if(hasDefault) input.value=defaultRef;
+          else if(positiveOnly) input.value=automatic;
           else if(refs.length===1) input.value=refs[0];
         }
       }
@@ -4173,7 +4189,7 @@ Keep this file somewhere secure.
       refresh();
       input.dispatchEvent(new Event('input',{bubbles:true}));
     };
-    input.addEventListener('input',syncPresetFromInput);
+    input.addEventListener('change',syncPresetFromInput);
     refresh();
   }
 
@@ -4242,7 +4258,7 @@ Keep this file somewhere secure.
     const useSourcePair=`<label>Location</label><select id="fromLocationName" required>${locationNameOptions(sourceRows)}</select><div id="sourceAvailability" class="notice compact">Stock will be removed automatically from the stored bin(s) in this location.</div>`;
     const destinationPair=`<label>Location</label><select id="toLocationName" required>${locationNameOptions(allRows)}</select><label>Bin Ref (optional)</label><input id="toBinRef" list="toBinList" placeholder="Type bin ref, e.g. B12"><datalist id="toBinList"></datalist>${item.default_location_id?`<div class="muted">Default storage: <strong>${esc(itemDefaultLabel(item))}</strong> · change it here if this stock is going elsewhere.</div>`:''}`;
     const adjustPair=`<label>Location</label><select id="fromLocationName" required>${locationNameOptions(allRows)}</select><label>Bin Ref (optional)</label><input id="fromBinRef" list="fromBinList" placeholder="Type bin ref, e.g. B12"><datalist id="fromBinList"></datalist>`;
-    return `<header><div><h2>${title}</h2><div class="muted">${esc(item.name)}</div></div><button class="close" data-close>×</button></header><form id="stockActionForm" data-type="${type}">
+    return `<header><div><h2>${title}</h2><div class="muted">${esc(item.name)}</div></div><button class="close" data-close>×</button></header><form id="stockActionForm" data-type="${type}" data-item-id="${esc(item.id)}">
       ${type==='ADD'?`${destinationPair}<label>Quantity added</label><input id="actionQty" type="number" inputmode="decimal" min="0.01" step="0.01" required>`:''}
       ${type==='USE'?`${useSourcePair}<label>Quantity used / removed</label><input id="actionQty" type="number" inputmode="decimal" min="0.01" step="0.01" required>`:''}
       ${type==='MOVE'?`<h3>Move from</h3>${sourcePair}<h3>Move to</h3>${destinationPair}<label class="ack-check"><input id="moveAllCheck" type="checkbox"> Move all stock from this bin</label><label>Quantity moved</label><input id="actionQty" type="number" inputmode="decimal" min="0.01" step="0.01" required><div id="movePreview" class="muted"></div>`:''}
@@ -4260,14 +4276,24 @@ Keep this file somewhere secure.
     const pos=itemPositions(item.id);
     const positiveIds=new Set(pos.map(b=>b.location_id));
     const sourceRows=activeLocations().filter(l=>positiveIds.has(l.id));
-    if(type==='MOVE') bindBinRefSuggestions('fromLocationName','fromBinRef','fromBinList',sourceRows,item.id,true);
+    if(type==='MOVE'){
+      const defaultSource=sourceRows.find(l=>l.id===item.default_location_id);
+      const sourceSelect=document.getElementById('fromLocationName');
+      if(defaultSource) sourceSelect.value=defaultSource.location_name;
+      bindBinRefSuggestions('fromLocationName','fromBinRef','fromBinList',sourceRows,item.id,true,defaultSource);
+    }
     if(type==='ADD'||type==='MOVE') {
       bindBinRefSuggestions('toLocationName','toBinRef','toBinList',activeLocations(),null,false,itemDefaultPosition(item));
       applyItemDefaultDestination(item,'toLocationName','toBinRef');
     }
-    if(type==='ADJUST') bindBinRefSuggestions('fromLocationName','fromBinRef','fromBinList',activeLocations(),item.id,false);
+    if(type==='ADJUST'){
+      bindBinRefSuggestions('fromLocationName','fromBinRef','fromBinList',activeLocations(),item.id,false,itemDefaultPosition(item));
+      applyItemDefaultDestination(item,'fromLocationName','fromBinRef');
+    }
     if(type==='USE'){
       const loc=document.getElementById('fromLocationName'), amount=document.getElementById('actionQty'), availableEl=document.getElementById('sourceAvailability');
+      const defaultSource=sourceRows.find(l=>l.id===item.default_location_id);
+      if(defaultSource) loc.value=defaultSource.location_name;
       const update=()=>{
         const available=sourceAvailableAtLocation(item.id,loc.value);
         if(availableEl) availableEl.innerHTML=`<strong>Available here: ${qty(available)}</strong><div class="muted" style="margin-top:.25rem">Bin selection is automatic when stock is used.</div>`;
@@ -4524,10 +4550,16 @@ Keep this file somewhere secure.
     bindBinRefSuggestions('defaultLocationName','defaultBinRef','defaultBinList',activeLocations(),null,false,existing?itemDefaultPosition(existing):null);
     if(existing){
       const p=itemDefaultPosition(existing);
-      if(p){
-        defaultLocation.value=p.location_name;
+      if(p?.active) applyItemDefaultDestination(existing,'defaultLocationName','defaultBinRef');
+      else if(existing.default_location_id){
+        const unavailable=document.createElement('option');
+        unavailable.value='__KEEP_UNAVAILABLE_DEFAULT__';
+        unavailable.textContent=p?locationLabel(p)+' (inactive — keep existing)':'Existing default unavailable — keep existing';
+        defaultLocation.appendChild(unavailable);
+        defaultLocation.value=unavailable.value;
         defaultLocation.dispatchEvent(new Event('change',{bubbles:true}));
-        setTimeout(()=>{defaultBin.value=effectiveBinCode(p)||'';defaultBin.dispatchEvent(new Event('input',{bubbles:true}));defaultBin.dispatchEvent(new Event('change',{bubbles:true}));},0);
+        defaultBin.disabled=true;
+        defaultLocation.addEventListener('change',()=>{defaultBin.disabled=defaultLocation.value===unavailable.value;});
       }
     }
     if(!existing) {
@@ -4561,7 +4593,8 @@ Keep this file somewhere secure.
       try{
         const defaultName=defaultLocation?.value||'';
         const defaultRef=defaultBin?.value||'';
-        if(defaultName) defaultLocationId=await ensurePosition(defaultName,defaultRef);
+        if(defaultName==='__KEEP_UNAVAILABLE_DEFAULT__') defaultLocationId=existing.default_location_id;
+        else if(defaultName) defaultLocationId=await ensurePosition(defaultName,defaultRef);
       }catch(err){
         setNotice(`Could not save the default stock location: ${parseError(err)}`,'error');
         return;
@@ -4744,6 +4777,7 @@ Keep this file somewhere secure.
     if(S.safetyGate){const gate=S.safetyGate;S.safetyGate=null;recordSafetyBridgeEvent(gate.itemId,'USE_CANCELLED',gate.snapshot).catch(()=>{});}
     if(S.pendingSafetyGrace && modal.querySelector?.('#stockActionForm[data-type="USE"]')) S.pendingSafetyGrace=null;
     modal.remove();
+    S.selectedItemId=null;
     if(!fromPopstate && history.state?.inventoryTracker && history.state.modal){
       suppressNextPopstate=true;
       history.back();
