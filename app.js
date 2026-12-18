@@ -3945,7 +3945,7 @@ Keep this file somewhere secure.
       }catch(e){if(current(n))status.textContent=`Could not compare photos: ${parseError(e)}. Try another photo or use manual search.`;}
       finally{if(current(n)){finishProgress();input.value=gallery.value='';}}
     };
-    input.onchange=()=>void find(input.files?.[0]);gallery.onchange=()=>void find(gallery.files?.[0]);
+    input.onchange=()=>find(input.files?.[0]);gallery.onchange=()=>find(gallery.files?.[0]);
   }
 
   async function openExtraPhotoManager(item,feedback=''){
