@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const VERSION='8.7.27';
+  const VERSION='8.7.28';
   window.INVENTORY_BUILD_VERSION=VERSION;
   const PAINT_SIZE_OPTIONS=[0.25,0.5,0.75,1,2.5,5,7.5,10,12,15,20];
   let paintClient=null;
@@ -16,7 +16,7 @@
   function loadBase(){
     return new Promise((resolve,reject)=>{
       const s=document.createElement('script');
-      s.src='app.js?v=8727';
+      s.src='app.js?v=8728';
       s.onload=resolve;
       s.onerror=()=>reject(new Error('Could not load Inventory Tracker base app.'));
       document.head.appendChild(s);

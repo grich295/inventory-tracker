@@ -3784,180 +3784,175 @@ Keep this file somewhere secure.
   }
 
   let photoSearchCache=new Map(),photoSearchOwner='';
+  // Keep reference discovery separate from the descriptors: a temporary folder
+  // listing failure must not hide an item's known primary photo.
+  async function searchPhotoPaths(item,owner){
+    const key=owner+':'+item.id+':'+(item.primary_photo_path||'');
+    const cached=photoReferenceCache.get(key);
+    if(cached&&Date.now()-cached.at<300000)return cached;
+    try{
+      const paths=[...new Set(await photoReferencePaths(item))];
+      const entry={paths,at:Date.now(),partial:false};photoReferenceCache.set(key,entry);return entry;
+    }catch(_){return {paths:item.primary_photo_path?[item.primary_photo_path]:[],partial:true};}
+  }
+  function photoSearchResultLabel(matches,index){
+    const hit=matches[index];
+    if(hit.exact)return {label:'Inventory QR matched',level:'exact',colour:'#166534',background:'#dcfce7'};
+    // A runner-up cannot itself be labelled high confidence; compare with the
+    // strongest *other* item and mark a close result as ambiguous.
+    const margin=index===0&&matches.length>1?hit.score-matches[1].score:0;
+    return photoMatchConfidence(hit.score,margin);
+  }
+  function exactPhotoQrItem(items,value){
+    const code=String(value||'').trim().toLowerCase();
+    if(!code)return null;
+    const matches=items.filter(i=>i.active&&String(i.qr_value||'').trim().toLowerCase()===code);
+    return matches.length===1?matches[0]:null;
+  }
   async function openPhotoSearch(){
     if(!S.session||S.offline){setNotice('Connect to search inventory photos.','warn');return;}
     await stopScanner();
     const owner=S.session.user.id;
-    if(photoSearchOwner!==owner){photoSearchCache.clear();photoSearchOwner=owner;}
-    showModal(`<header><h2>Find item by photo</h2><button class="close" data-close>×</button></header><p>Take a close-up, then crop around the item. We’ll suggest items with similar saved photos and show their stock locations.</p><p class="muted">Suggestions only — check the item before choosing. Your search photo stays on this device unless you choose to save it as a reference. The first search prepares saved photos; later searches reuse compact comparisons on this device. Similarity is not proof of identity. Check the item, and use Find the correct item when it is missing from the suggestions.</p><input id="findItemPhoto" type="file" accept="image/*" capture="environment"><p id="photoSearchStatus" role="status" aria-live="polite"></p>${canManage()?'<label style="display:block;margin:.75rem 0"><input id="saveMatchReference" type="checkbox"> Save this photo to improve future matches when I select the correct item</label><p class="muted">Adds a compressed reference photo shared with authorised users. Maximum two extras per item. Only a clear strong match skips adding another automatic reference photo. Correcting the match manually can save a new reference. Manage or delete extras from the item record.</p>':''}<div id="photoSearchResults" class="item-list"></div>
-    <div id="photoManualFallback" class="photo-manual-fallback" hidden>
+    if(photoSearchOwner!==owner){photoSearchCache.clear();photoReferenceCache.clear();photoSearchOwner=owner;}
+    showModal(`<header><h2>Find item by photo</h2><button class="close" data-close>×</button></header>
+      <p>Photograph the item, its installed fitting or equipment, or a recognisable location. Saved reference photos can identify the stock item linked to that fitting.</p>
+      <div class="actions photo-search-actions"><label class="btn" for="findItemPhoto">Take photo</label><input id="findItemPhoto" type="file" accept="image/*" capture="environment" hidden>
+      <label class="btn secondary" for="findItemGallery">Choose photo</label><input id="findItemGallery" type="file" accept="image/*" hidden></div>
+      <div class="photo-search-query" id="photoSearchQuery" hidden><img id="photoQueryPreview" alt="Your cropped search photo"><div><strong>Search photo</strong><p class="muted">Keep the fitting or recognisable location in view. Compare against saved references below.</p></div></div>
+      <p id="photoSearchStatus" role="status" aria-live="polite">Take or select a photo to start.</p>
+      <progress id="photoSearchProgress" hidden max="1" value="0" aria-label="Photo comparison progress"></progress>
+      <button class="btn ghost small" id="photoStopComparison" type="button" hidden>Stop comparison</button>
+      ${canManage()?'<label class="photo-save-choice"><input id="saveMatchReference" type="checkbox"> Link this photo to the stock item I select</label><p class="muted">Use this to link an installed fitting, equipment or location to the correct stock item. Up to two extra references per item; the original is kept.</p>':''}
+      <div id="photoSearchResults" class="item-list"></div>
+      <p class="muted">A matching reference may show a fitting or location rather than the stock item. Check the item and its stock storage details. Your search photo is not uploaded unless you choose to link it.</p>
+      <div id="photoManualFallback" class="photo-manual-fallback">
       <button class="btn secondary" id="photoManualOpen" type="button">Not shown? Find the correct item</button>
       <div id="photoManualPanel" class="photo-manual-panel" hidden>
         <label for="photoManualSearch">Find the correct item from the full inventory</label>
-        <input id="photoManualSearch" type="search" autocomplete="off" placeholder="Search item name, code, category or QR">
-        <p class="muted" id="photoManualHelp">${canManage()?'Select the right item to save this photo as an additional identification reference (maximum two per item).':'Select the correct item to view it. A manager can add the photo as a reference later.'}</p>
+        <input id="photoManualSearch" type="search" autocomplete="off" placeholder="Search name, code, category, QR, stock location or bin">
         <div id="photoManualList" class="item-list" role="group" aria-label="Inventory items"></div>
-      </div>
-    </div>`);
-    const input=document.getElementById('findItemPhoto'),status=document.getElementById('photoSearchStatus'),results=document.getElementById('photoSearchResults');
-    const manualFallback=document.getElementById('photoManualFallback'),
-      manualOpen=document.getElementById('photoManualOpen'),
-      manualPanel=document.getElementById('photoManualPanel'),
-      manualSearch=document.getElementById('photoManualSearch'),
-      manualList=document.getElementById('photoManualList');
-    let seq=0;
+      </div></div>`);
+    const input=document.getElementById('findItemPhoto'),gallery=document.getElementById('findItemGallery'),status=document.getElementById('photoSearchStatus'),results=document.getElementById('photoSearchResults');
+    const progress=document.getElementById('photoSearchProgress'),stop=document.getElementById('photoStopComparison'),preview=document.getElementById('photoQueryPreview'),queryPanel=document.getElementById('photoSearchQuery');
+    const manualOpen=document.getElementById('photoManualOpen'),manualPanel=document.getElementById('photoManualPanel'),manualSearch=document.getElementById('photoManualSearch'),manualList=document.getElementById('photoManualList');
+    const items=S.items.filter(i=>i.active),allItems=items.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
+    let seq=0,cropped=null,matches=[],selecting=false;
     const current=n=>n===seq&&S.session?.user?.id===owner&&status.isConnected;
-    input.onchange=async()=>{
-      const file=input.files?.[0];if(!file)return;
-      const n=++seq;input.disabled=true;results.innerHTML='';manualFallback.hidden=true;manualPanel.hidden=true;
-      manualSearch.value='';manualList.innerHTML='';status.textContent='Crop around the item…';
+    const finishProgress=()=>{progress.hidden=true;stop.hidden=true;input.disabled=gallery.disabled=false;};
+    const chooseItem=async(item,manual=false)=>{
+      if(selecting||!item||!current(seq))return;
+      selecting=true;const n=++seq;finishProgress();input.disabled=gallery.disabled=true;
+      let info='',style='good';
       try{
-        const cropped=await editItemPhoto(file);if(!current(n))return;
-        if(!cropped){status.textContent='Photo cancelled. Choose another photo.';return;}
-        const query=await window.InventoryPhotoMatch.fromBlob(cropped);if(!current(n))return;
-        const items=S.items.filter(i=>i.active),matches=[];
-        let done=0,failed=0,withoutPhotos=0,nextItem=0;
+        const saveRequested=cropped&&canManage()&&!!document.getElementById('saveMatchReference')?.checked;
+        if(saveRequested){
+          status.textContent='Saving and verifying the selected item reference…';
+          try{
+            // A deliberate link may be a different view or installed fitting, even if the item already matches strongly.
+            const outcome=await savePhotoReference(item,cropped,owner,0);
+            if(outcome.status==='saved')info=`Identification photo saved to ${item.name} (${outcome.count}/2).`;
+            else if(outcome.status==='already-saved')info=`Identification photo already saved for ${item.name} (${outcome.count}/2).`;
+            else if(outcome.status==='high-confidence')info='Photo not added: this item already has a strong, clear similarity match.';
+          }catch(error){style='error';info=`Selected ${item.name}, but the reference was not saved: ${parseError(error)}`;}
+        }
+        if(!current(n))return;
+        await openItem(item.id);
+        const modal=document.querySelector('#modalBackdrop .modal');
+        if(modal&&info){const message=document.createElement('div');message.className=`notice ${style}`;message.setAttribute('role','status');message.textContent=info;modal.querySelector('header')?.insertAdjacentElement('afterend',message);}
+      }catch(error){if(current(n))status.textContent=`Could not open the selected item: ${parseError(error)}`;}
+      finally{selecting=false;if(current(n))finishProgress();}
+    };
+    const showManualOptions=()=>{
+      if(!current(seq)||manualPanel.hidden)return;
+      const words=manualSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      if(!words.length){manualList.innerHTML='<p class="muted">Type a name, item code, category, stock location or bin.</p>';return;}
+      const found=allItems.filter(item=>words.every(word=>[item.name,item.item_code,item.category,item.qr_value,itemDefaultLabel(item),...itemPositions(item.id).map(b=>locationLabel(byId(S.locations,b.location_id)))].map(x=>String(x||'').toLowerCase()).join(' ').includes(word)));
+      manualList.innerHTML=found.length?`<p class="muted">${found.length} matching item${found.length===1?'':'s'}${found.length>30?' (first 30 shown)':''}.</p>${found.slice(0,30).map(item=>`<button class="photo-manual-item" type="button" data-manual-item="${esc(item.id)}"><strong>${esc(item.name)}</strong><span class="muted">${esc(item.item_code||'No item code')}${item.category?' · '+esc(item.category):''}</span></button>`).join('')}`:'<p class="notice warn">No matching inventory item.</p>';
+      manualList.querySelectorAll('[data-manual-item]').forEach(btn=>btn.onclick=()=>void chooseItem(allItems.find(i=>String(i.id)===String(btn.dataset.manualItem)),true));
+    };
+    manualOpen.onclick=()=>{manualPanel.hidden=!manualPanel.hidden;manualOpen.textContent=manualPanel.hidden?'Not shown? Find the correct item':'Hide full inventory search';if(!manualPanel.hidden){showManualOptions();manualSearch.focus();}};
+    manualSearch.oninput=showManualOptions;
+    const showMatches=async()=>{
+      const display=matches.filter(m=>m.exact||m.score>=.52).slice(0,8);
+      results.innerHTML=display.map(hit=>{
+        const {item,path}=hit,c=photoSearchResultLabel(matches,matches.indexOf(hit));
+        // Show the actual best reference, not a different main item photograph.
+        return `<div class="photo-match-option"><div class="photo-match-label" style="color:${c.colour};background:${c.background}">${esc(c.label)}</div>
+          ${itemRowHtml(path?{...item,primary_photo_path:path}:item)}
+          ${path&&path!==item.primary_photo_path?'<small class="muted">Matched a linked reference photo (may show a fitting or location)</small>':''}</div>`;
+      }).join('')||'<div class="notice warn">No sufficiently similar photo found. Search the full inventory below.</div>';
+      results.querySelectorAll('[data-item]').forEach(b=>{b.setAttribute('role','button');b.tabIndex=0;const select=()=>void chooseItem(items.find(i=>String(i.id)===String(b.dataset.item)));b.onclick=select;b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select();}};});
+      await hydrateItemThumbnails(results);
+    };
+    stop.onclick=()=>{++seq;finishProgress();status.textContent='Comparison stopped. Choose another photo or find the item manually.';};
+    const find=async file=>{
+      if(!file||selecting)return;
+      const n=++seq;input.disabled=gallery.disabled=true;matches=[];cropped=null;results.innerHTML='';queryPanel.hidden=true;preview.removeAttribute('src');status.textContent='Crop around the item…';
+      try{
+        const photo=await editItemPhoto(file,{search:true});if(!current(n))return;
+        if(!photo){status.textContent='Photo cancelled. Choose another photo.';return;}
+        cropped=photo;
+        const url=URL.createObjectURL(photo);preview.onload=preview.onerror=()=>URL.revokeObjectURL(url);preview.src=url;queryPanel.hidden=false;
+        input.disabled=gallery.disabled=false;stop.hidden=false;
+        status.textContent='Checking for an inventory QR code…';
+        const label=exactPhotoQrItem(items,await decodeQrFromPhoto(photo));if(!current(n))return;
+        if(label){matches=[{item:label,score:1,exact:true}];status.textContent='An exact inventory QR code was found. Confirm the item below.';await showMatches();return;}
+        const engine=window.InventoryPhotoMatch;if(engine?.version!==3)throw Error('Photo matcher is not up to date. Refresh the app.');
+        const query=await engine.fromBlob(photo);if(!current(n))return;
+        let done=0,failed=0,withoutPhotos=0,partial=0,nextItem=0;
+        progress.max=Math.max(1,items.length);progress.value=0;progress.hidden=false;
+        status.textContent='Preparing saved photos… The first search may take longer.';
         const compareNext=async()=>{
           while(current(n)&&nextItem<items.length){
             const item=items[nextItem++];
             try{
-              let best=-1;
-              const refKey=owner+':'+item.id+':'+(item.updated_at||'');
-              let refs=photoReferenceCache.get(refKey);
-              if(!refs||Date.now()-refs.at>300000){
-                const paths=await photoReferencePaths(item);if(!current(n))return;
-                refs={paths,at:Date.now()};photoReferenceCache.set(refKey,refs);
-              }
-              if(!refs.paths.length){
-                withoutPhotos++;
-                status.textContent=`Checking item photos ${++done} of ${items.length}…`;
-                continue;
-              }
+              const refs=await searchPhotoPaths(item,owner);if(!current(n))return;
+              if(refs.partial)partial++;
+              if(!refs.paths.length){if(!refs.partial)withoutPhotos++;else failed++;continue;}
+              let best=-1,bestPath=null,unavailable=false;
               for(const path of refs.paths){
                 if(!current(n))return;
-                const key='v2:'+owner+':'+item.id+':'+path+':'+(item.updated_at||'');
-                let descriptor=photoSearchCache.get(key)||await photoDescriptorStored(key);
-                if(!current(n))return;
-                if(!descriptor){
-                  const r=await sb.storage.from('item-photos').download(path);if(r.error||!r.data)continue;
+                try{
+                  // Uploaded photo paths are immutable; changing stock or item
+                  // metadata no longer causes a redundant download/rebuild.
+                  const key='v'+engine.version+':'+owner+':'+path;
+                  let descriptor=photoSearchCache.get(key)||await photoDescriptorStored(key);
                   if(!current(n))return;
-                  descriptor=await window.InventoryPhotoMatch.fromBlob(r.data);if(!current(n))return;
-                  await photoDescriptorStored(key,descriptor);
-                }
-                if(!current(n))return;
-                photoSearchCache.set(key,descriptor);
-                best=Math.max(best,window.InventoryPhotoMatch.similarity(query,descriptor));
+                  if(!descriptor||descriptor.version!==engine.version){
+                    const r=await sb.storage.from('item-photos').download(path);if(r.error||!r.data){unavailable=true;continue;}
+                    if(!current(n))return;
+                    descriptor=await engine.fromBlob(r.data);if(!current(n))return;
+                    await photoDescriptorStored(key,descriptor);
+                  }
+                  if(!current(n))return;
+                  photoSearchCache.set(key,descriptor);
+                  const score=engine.similarity(query,descriptor);
+                  if(score>best){best=score;bestPath=path;}
+                }catch(_){unavailable=true;}
               }
-              if(best>=0)matches.push({item,score:best});else failed++;
+              if(best>=0){matches.push({item,score:best,path:bestPath});if(unavailable)partial++;}else failed++;
             }catch(_){failed++;}
-            if(!current(n))return;
-            status.textContent=`Comparing photos ${++done} of ${items.length}…`;
+            finally{if(current(n)){progress.value=++done;status.textContent=`Comparing photos: ${done} of ${items.length} items…`;}}
             await new Promise(resolve=>setTimeout(resolve,0));
           }
         };
         await Promise.all(Array.from({length:Math.min(4,items.length)},()=>compareNext()));
         if(!current(n))return;
-        matches.sort((a,b)=>b.score-a.score);
-        status.textContent=matches.length?`Compared ${matches.length} photo-equipped items${withoutPhotos?' · '+withoutPhotos+' without saved photos':''}${failed?' · '+failed+' unavailable':''}. These are suggestions, not confirmed identities.`:
-          'No reference photos matched. Find the correct item below to improve future searches.';
-        const displayMatches=matches.filter(m=>m.score>=0.61).slice(0,6);
-        results.innerHTML=displayMatches.map(({item,score})=>{
-          const next=matches[matches.findIndex(m=>m.item.id===item.id)+1];
-          const c=photoMatchConfidence(score,next?score-next.score:0);
-          return `<div class="photo-match-option"><div class="photo-match-label" style="color:${c.colour};background:${c.background}">${esc(c.label)}</div>
-            ${c.level==='high'?'<small class="muted">Strong similarity and a clear lead over alternatives.</small>':''}
-            ${itemRowHtml(item)}</div>`;
-        }).join('')||'<div class="notice warn">No sufficiently similar photo found. Use the full inventory search below.</div>';
-        manualFallback.hidden=false;
-        let selecting=false;
-        const chooseItem=async(item,manual=false)=>{
-          if(selecting||!current(n)||!item)return;
-          selecting=true;
-          let info='',style='good';
-          try{
-            // Explicitly correcting a wrong or missing suggestion is the training
-            // signal. Admin/manager correction saves by default.
-            const saveRequested=manual?canManage():!!document.getElementById('saveMatchReference')?.checked;
-            if(saveRequested){
-              status.textContent='Saving and verifying the selected item reference…';
-              const position=matches.findIndex(m=>m.item.id===item.id);
-              const hit=position<0?null:matches[position];
-              const runnerUp=position<0?null:matches[position+1];
-              const strong=hit&&runnerUp&&photoMatchConfidence(hit.score,hit.score-runnerUp.score).level==='high';
-              try{
-                const outcome=await savePhotoReference(item,cropped,owner,manual?0:strong?hit.score:0);
-                if(outcome.status==='saved')info=`Identification photo saved to ${item.name} (${outcome.count}/2). Future matches can use it.`;
-                else if(outcome.status==='already-saved')info=`Identification photo already saved for ${item.name} (${outcome.count}/2).`;
-                else if(outcome.status==='high-confidence'){style='warn';info='Photo not added: this suggested item already has a strong, clear similarity match.';}
-                else{style='warn';info='No additional identification photo was stored.';}
-              }catch(error){
-                // An upload problem must not block choosing/opening the right item.
-                style='error';info=`Selected ${item.name}, but the reference was not saved: ${parseError(error)}`;
-              }
-            }else{
-              style='warn';
-              info=manual&&!canManage()?
-                'Correct item opened. Reference learning requires a manager/admin to save an additional identification photo.':
-                'Item opened without saving an additional photo. Tick Save this photo to improve future suggestions.';
-            }
-            if(!current(n))return;
-            await openItem(item.id);
-            const modal=document.querySelector('#modalBackdrop .modal');
-            if(modal&&info){
-              const message=document.createElement('div');
-              message.className=`notice ${style}`;
-              message.setAttribute('role','status');
-              message.textContent=info;
-              modal.querySelector('header')?.insertAdjacentElement('afterend',message);
-            }
-          }catch(error){
-            if(current(n))status.textContent=`Could not open the selected item: ${parseError(error)}`;
-          }finally{selecting=false;}
-        };
-        results.querySelectorAll('[data-item]').forEach(b=>b.onclick=()=>{
-          const item=items.find(i=>String(i.id)===String(b.dataset.item));
-          void chooseItem(item,false);
-        });
-        // Manual correction covers the full inventory, including products with
-        // no main photo and products whose match score was below the threshold.
-        const allItems=items.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
-        const showManualOptions=()=>{
-          if(!current(n)||manualPanel.hidden)return;
-          const term=manualSearch.value.trim().toLowerCase();
-          if(!term){manualList.innerHTML='<p class="muted">Type a name, item code or category to find the correct item.</p>';return;}
-          const words=term.split(/\\s+/).filter(Boolean);
-          const found=allItems.filter(item=>{
-            const text=[item.name,item.item_code,item.category,item.qr_value].map(x=>String(x||'').toLowerCase()).join(' ');
-            return words.every(word=>text.includes(word));
-          });
-          manualList.innerHTML=found.length?
-            `<p class="muted">${found.length} matching item${found.length===1?'':'s'}. Select the correct one${found.length>30?' (first 30 shown)':''}.</p>
-            ${found.slice(0,30).map(item=>`<button class="photo-manual-item" type="button" data-manual-item="${esc(item.id)}"><strong>${esc(item.name)}</strong>
-              <span class="muted">${esc(item.item_code||'No item code')}${item.category?' · '+esc(item.category):''}</span></button>`).join('')}`:
-            '<p class="notice warn">No matching inventory item. If it is a new product, add the item to Inventory first, then scan it again.</p>';
-          manualList.querySelectorAll('[data-manual-item]').forEach(btn=>btn.onclick=()=>{
-            const item=allItems.find(i=>String(i.id)===String(btn.dataset.manualItem));
-            void chooseItem(item,true);
-          });
-        };
-        manualOpen.onclick=()=>{
-          if(!current(n))return;
-          manualPanel.hidden=!manualPanel.hidden;
-          manualOpen.textContent=manualPanel.hidden?'Not shown? Find the correct item':'Hide full inventory search';
-          if(!manualPanel.hidden){showManualOptions();manualSearch.focus();}
-        };
-        manualSearch.oninput=showManualOptions;
-        await hydrateItemThumbnails(results);
-      }catch(e){if(current(n))status.textContent='Could not compare photos. Try another clear close-up or use manual search.';}
-      finally{if(current(n)){input.disabled=false;input.value='';}}
+        matches.sort((a,b)=>b.score-a.score||String(a.item.name).localeCompare(String(b.item.name)));
+        const detail=query.detail<.035?' Photo has little detail; try a sharper close-up.':'';
+        status.textContent=`Compared ${matches.length} photo-equipped items${withoutPhotos?' · '+withoutPhotos+' without photos':''}${failed?' · '+failed+' unavailable':''}${partial?' · '+partial+' with incomplete references':''}.${detail} Check suggestions before selecting.`;
+        await showMatches();
+      }catch(e){if(current(n))status.textContent=`Could not compare photos: ${parseError(e)}. Try another photo or use manual search.`;}
+      finally{if(current(n)){finishProgress();input.value=gallery.value='';}}
     };
+    input.onchange=()=>find(input.files?.[0]);gallery.onchange=()=>find(gallery.files?.[0]);
   }
 
   async function openExtraPhotoManager(item,feedback=''){
     const owner=S.session?.user?.id;
     if(!owner||!canManage()||S.offline)return;
     showModal(`<header><h2>Extra identification photos · ${esc(item.name)}</h2><button class="close" data-close>×</button></header>
-      <p>The main item photo is kept separately. You can save up to two additional identification photos per item. These are used in photo matching.</p>
+      <p>The main photo is kept separately. Link up to two extra photos of the item, installed fitting, equipment or location to help identify the correct stock item.</p>
       ${feedback?`<div class="notice good" role="status">${esc(feedback)}</div>`:''}
       <div id="extraPhotoList">Loading saved photos…</div>
       <div id="extraPhotoFeedback" class="notice" role="status" aria-live="polite" hidden></div>
@@ -4771,12 +4766,14 @@ Keep this file somewhere secure.
     return new File([blob],`${String(name||'item-photo').replace(/\.[^.]+$/,'')}.jpg`,{type:'image/jpeg',lastModified:Date.now()});
   }
 
-  async function editItemPhoto(file) {
+  async function editItemPhoto(file,{search=false}={}) {
     if(!file?.type?.startsWith('image/'))throw new Error('Choose an image file');
-    const bitmap=await createImageBitmap(file);
+    let bitmap;
+    if(typeof createImageBitmap==='function')try{bitmap=await createImageBitmap(file);}catch(_){}
+    if(!bitmap){const url=URL.createObjectURL(file);try{bitmap=await new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(Error('This photo format could not be opened. Try a JPEG or PNG.'));img.src=url;});}finally{URL.revokeObjectURL(url);}}
     return await new Promise(resolve=>{
       const back=document.createElement('div');back.className='photo-editor-backdrop';
-      back.innerHTML=`<div class="photo-editor"><header><div><h2>Crop item photo</h2><p class="muted">Drag to position · use zoom to crop · rotate if needed.</p></div><button class="close" id="photoCancelTop" type="button">×</button></header><div class="photo-editor-stage"><canvas id="photoEditCanvas"></canvas><div class="photo-crop-guide"></div></div><div class="photo-editor-controls"><label>Crop shape<select id="photoRatio"><option value="original">Original shape</option><option value="1">Square</option><option value="1.333333">Landscape 4:3</option><option value="0.75">Portrait 3:4</option></select></label><label>Zoom <strong id="photoZoomValue">1.0×</strong><input id="photoZoom" type="range" min="1" max="3" step="0.05" value="1"></label></div><div class="actions"><button class="btn ghost" id="photoRotate" type="button">Rotate 90°</button><button class="btn ghost" id="photoReset" type="button">Reset</button><button class="btn secondary" id="photoRetake" type="button">Cancel / retake</button><button class="btn" id="photoUse" type="button">Use cropped photo</button></div><p class="muted photo-size-note">Saved photo will be limited to 1280 px on the longest edge and compressed for low data/storage use.</p></div>`;
+      back.innerHTML=`<div class="photo-editor"><header><div><h2>${search?'Prepare search photo':'Crop item photo'}</h2><p class="muted">${search?'Keep the whole fitting or location if it is recognisable. Zoom or crop only if it helps.':'Drag to position · use zoom to crop · rotate if needed.'}</p></div><button class="close" id="photoCancelTop" type="button">×</button></header><div class="photo-editor-stage"><canvas id="photoEditCanvas"></canvas><div class="photo-crop-guide"></div></div><div class="photo-editor-controls"><label>Crop shape<select id="photoRatio"><option value="original">Original shape</option><option value="1">Square</option><option value="1.333333">Landscape 4:3</option><option value="0.75">Portrait 3:4</option></select></label><label>Zoom <strong id="photoZoomValue">1.0×</strong><input id="photoZoom" type="range" min="1" max="3" step="0.05" value="1"></label></div><div class="actions"><button class="btn ghost" id="photoRotate" type="button">Rotate 90°</button><button class="btn ghost" id="photoReset" type="button">Reset</button><button class="btn secondary" id="photoRetake" type="button">Cancel / retake</button><button class="btn" id="photoUse" type="button">${search?'Compare photo':'Use cropped photo'}</button></div><p class="muted photo-size-note">Saved photo will be limited to 1280 px on the longest edge and compressed for low data/storage use.</p></div>`;
       document.body.appendChild(back);
       const canvas=back.querySelector('#photoEditCanvas'),ctx=canvas.getContext('2d');
       const ratioSel=back.querySelector('#photoRatio'),zoomEl=back.querySelector('#photoZoom'),zoomValue=back.querySelector('#photoZoomValue');
@@ -4784,12 +4781,12 @@ Keep this file somewhere secure.
       const sourceRatio=bitmap.width/bitmap.height;
       function rotatedSize(){return rotation%180===0?[bitmap.width,bitmap.height]:[bitmap.height,bitmap.width]}
       function cropRatio(){return ratioSel.value==='original'?(rotation%180===0?sourceRatio:1/sourceRatio):Number(ratioSel.value)}
-      function setCanvasSize(){const r=cropRatio(),maxW=Math.min(720,Math.max(320,window.innerWidth-44)),maxH=Math.min(520,Math.max(280,window.innerHeight*0.52));let w=maxW,h=w/r;if(h>maxH){h=maxH;w=h*r}canvas.width=Math.max(240,Math.round(w));canvas.height=Math.max(240,Math.round(h));draw()}
+      function setCanvasSize(){const r=cropRatio(),maxW=Math.min(720,Math.max(320,window.innerWidth-44)),maxH=Math.min(520,Math.max(280,window.innerHeight*0.52));let w=maxW,h=w/r;if(h>maxH){h=maxH;w=h*r}canvas.width=Math.max(1,Math.round(w));canvas.height=Math.max(1,Math.round(h));draw()}
       function clampOffsets(){const [rw,rh]=rotatedSize(),base=Math.max(canvas.width/rw,canvas.height/rh),sc=base*zoom;const dw=rw*sc,dh=rh*sc;offX=clamp(offX,-Math.max(0,(dw-canvas.width)/2),Math.max(0,(dw-canvas.width)/2));offY=clamp(offY,-Math.max(0,(dh-canvas.height)/2),Math.max(0,(dh-canvas.height)/2))}
       function draw(){clampOffsets();const [rw,rh]=rotatedSize(),base=Math.max(canvas.width/rw,canvas.height/rh),sc=base*zoom;ctx.clearRect(0,0,canvas.width,canvas.height);ctx.save();ctx.translate(canvas.width/2+offX,canvas.height/2+offY);ctx.rotate(rotation*Math.PI/180);ctx.drawImage(bitmap,-bitmap.width*sc/2,-bitmap.height*sc/2,bitmap.width*sc,bitmap.height*sc);ctx.restore()}
       function finish(value){bitmap.close?.();back.remove();resolve(value)}
       canvas.addEventListener('pointerdown',e=>{drag=true;lastX=e.clientX;lastY=e.clientY;canvas.setPointerCapture?.(e.pointerId)});
-      canvas.addEventListener('pointermove',e=>{if(!drag)return;offX+=e.clientX-lastX;offY+=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;draw()});
+      canvas.addEventListener('pointermove',e=>{if(!drag)return;const rect=canvas.getBoundingClientRect();offX+=(e.clientX-lastX)*canvas.width/rect.width;offY+=(e.clientY-lastY)*canvas.height/rect.height;lastX=e.clientX;lastY=e.clientY;draw()});
       canvas.addEventListener('pointerup',()=>drag=false);canvas.addEventListener('pointercancel',()=>drag=false);
       zoomEl.oninput=()=>{zoom=Number(zoomEl.value);zoomValue.textContent=`${zoom.toFixed(1)}×`;draw()};
       ratioSel.onchange=()=>{offX=offY=0;setCanvasSize()};
