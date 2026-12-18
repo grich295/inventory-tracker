@@ -67,3 +67,46 @@ assert.match(src,/auto_source_location:type==='USE'&&!positionId/);
 assert.match(src,/requestStockAction\(i,b.dataset.stockAction,b.dataset.positionId\|\|null\)/);
 assert.match(src,/if\(saving\|\|saved\)return/);
 console.log('PASS: low-stock and exact-bin drilldowns, QR collision/ambiguity, transfer report endpoints, stocktake drafts, automatic supplier dates and stock action routing.');
+
+// Visual matching regressions: representative synthetic stock labels and installed
+// fitting views. Tests use generated pixels, never production item photos.
+const photo=require('../photo-match.js');
+function photoFixture(kind,{rotate=0,scale=1,light=1,flat=false}={}){
+ const size=96,data=new Uint8ClampedArray(size*size*4);
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  let u=(x/size-.5)/scale,v=(y/size-.5)/scale;
+  for(let r=0;r<rotate;r++)[u,v]=[v,-u];
+  let c=[215,210,198];
+  if(!flat){
+   if(Math.abs(u)<.25&&Math.abs(v)<.36)c=[50,70,95];
+   if(kind==='A'&&Math.abs(u)<.18&&v>-.29&&v<-.07)c=[230,65,45];
+   if(kind==='A'&&Math.abs(u)<.16&&v>.08&&v<.25)c=[230,230,230];
+   if(kind==='B'&&Math.abs(v)<.22&&u>-.20&&u<-.05)c=[230,65,45];
+   if(kind==='B'&&Math.abs(v)<.22&&u>.08&&u<.2)c=[230,230,230];
+   // An installed fitting with a different shape and material.
+   if(kind==='F'){c=[210,210,205];if(u*u+v*v<.31*.31)c=[75,75,72];if(u*u+v*v<.22*.22)c=[240,235,196];if(Math.abs(u)<.045&&Math.abs(v)<.17)c=[140,140,130];}
+  }
+  data.set([...c.map(a=>a*light),255],(y*size+x)*4);
+ }
+ return photo.describe(data,size,size);
+}
+const stockA=photoFixture('A'),stockB=photoFixture('B'),fitting=photoFixture('F');
+assert.equal(photo.version,3);
+assert.ok(photo.similarity(stockA,stockA)>.99);
+assert.ok(photo.similarity(stockA,photoFixture('A',{rotate:1}))>.95);
+assert.ok(photo.similarity(stockA,photoFixture('A',{light:.7}))>photo.similarity(stockA,stockB));
+assert.ok(photo.similarity(stockA,photoFixture('A',{scale:1.22}))>photo.similarity(stockA,stockB));
+assert.ok(photo.similarity(photoFixture('F',{light:.75,rotate:1}),fitting)>photo.similarity(photoFixture('F',{light:.75,rotate:1}),stockA));
+assert.ok(photo.similarity(photoFixture('A',{flat:true}),photoFixture('A',{flat:true}))<.6);
+assert.equal(photo.similarity({version:2},stockA),0);
+vm.runInContext(between('  function photoMatchConfidence','  const photoReferenceCache')+between('  function photoSearchResultLabel','  async function openPhotoSearch'),ctx);
+ctx.photoItems=[{id:'bulb',active:true,qr_value:'BULB-01'},{id:'archived',active:false,qr_value:'BULB-01'}];
+assert.equal(run("exactPhotoQrItem(photoItems,' bulb-01 ').id"),'bulb');
+ctx.photoItems.push({id:'duplicate',active:true,qr_value:'BULB-01'});
+assert.equal(run("exactPhotoQrItem(photoItems,'BULB-01')"),null);
+ctx.photoResults=[{score:.96},{score:.94},{score:.6}];
+assert.notEqual(run('photoSearchResultLabel(photoResults,0).level'),'high');
+assert.notEqual(run('photoSearchResultLabel(photoResults,1).level'),'high');
+assert.match(src,/itemRowHtml\(path\?\{\.\.\.item,primary_photo_path:path\}:item\)/);
+assert.match(src,/paths:item.primary_photo_path\?\[item.primary_photo_path\]:\[\]/);
+console.log('PASS: photo rotation, lighting, scale, installed fitting, flat-photo rejection, QR ambiguity, confidence and reference fallback.');
