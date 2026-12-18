@@ -1,4 +1,4 @@
-const CACHE='inventory-tracker-v8-7-27';
+const CACHE='inventory-tracker-v8-7-28';
 const CORE=[
   './',
   './index.html',
