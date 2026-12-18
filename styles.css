@@ -521,3 +521,11 @@ tbody tr:last-child td{border-bottom:0}
 .item-additional-photos{margin:.7rem 0 .45rem;line-height:1.5}
 .extra-id-photo-grid{display:flex;gap:.55rem;flex-wrap:wrap;margin-top:.45rem}
 .extra-id-photo-grid img{height:88px;width:88px;border-radius:10px;object-fit:cover;border:1px solid #cbd5e1}
+
+/* Inventory workflow navigation */
+.nav-card { display:flex; flex-direction:column; align-items:flex-start; text-align:left; gap:.35rem; white-space:normal; }
+.nav-card small { font-weight:normal; }
+.card[data-go][role="button"] { cursor:pointer; }
+.card[data-go][role="button"]:focus-visible { outline:3px solid currentColor; outline-offset:3px; }
+.position-actions { margin-top:.4rem; flex-wrap:wrap; }
+.app-inline-notice { overflow-wrap:anywhere; }
