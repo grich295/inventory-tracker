@@ -38,3 +38,32 @@ assert.match(src,/applyItemDefaultDestination\(item,'receiveLocation','receiveBi
 assert.match(src,/applyItemDefaultDestination\(item,'fromLocationName','fromBinRef'\)/);
 assert.match(src,/defaultLocationId=existing.default_location_id/);
 console.log('PASS: synchronous destination/default, manual override, controlled and free-text bins, unallocated default, move source, stale filters, same-page history, modal navigation and exact item contract.');
+
+// Additional workflow cases: execute actual production functions, not copies.
+const extra=between('  function findScanned','  function bindItems')+
+ between('  function filteredItems','  function itemsHtml')+
+ between('  function activityTransactions','  function reportsHtml')+
+ between('  function stocktakeDraftKey','  function stocktakeHtml')+
+ between('  function bindExpectedDelivery','  function openCreateOrder');
+let opened=[],notices=[];
+Object.assign(ctx,{openItem:id=>opened.push(id),setNotice:m=>notices.push(m),
+ locationNameForId:id=>locations.find(l=>l.id===id)?.location_name||'',
+ binRefForId:id=>locations.find(l=>l.id===id)?.bin_code||'',
+ orderLocalDate:d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')});
+vm.runInContext(extra,ctx);
+Object.assign(S,{items:[{id:'i',name:'Screw',qr_value:'QR-1',active:true,reorder_level:8},{id:'j',name:'QR-1',qr_value:'QR-2',active:true,reorder_level:0}],search:'',categoryFilter:'',locationFilter:'',positionFilter:'',showArchived:false,lowStockFilter:true});
+assert.deepEqual(Array.from(run('filteredItems()'),i=>i.id),['i']);
+S.lowStockFilter=false;S.positionFilter='b2';assert.deepEqual(Array.from(run('filteredItems()'),i=>i.id),['i']);
+run("findScanned('QR-1')");assert.equal(opened.pop(),'i');
+S.items.push({id:'duplicate',qr_value:'QR-1',active:true});run("findScanned('QR-1')");assert.equal(S.positionFilter,'');assert.equal(opened.length,0);assert.match(notices.pop(),/Multiple exact/);
+S.report={period:'all',location:'A',bin:'B12'};S.transactions=[{id:'transfer',from_location_id:'a',to_location_id:'b2'}];
+assert.equal(run('activityTransactions().length'),0);
+S.report.location='B';assert.equal(run('activityTransactions().length'),1);
+S.profile={id:'user'};S.stocktakeDrafts=new Map();ctx.row={id:'row',task_id:'task',item_id:'i',location_id:'a',expected_quantity:2};
+run("S.stocktakeDrafts.set(stocktakeDraftKey(row),'0')");assert.equal(run('stocktakeDraftValue(row)'),'0');ctx.row.expected_quantity=3;assert.equal(run('stocktakeDraftValue(row)'),'');
+ctx.select=new Element();ctx.date=new Element();ctx.expected=new Element();ctx.suppliers=[{id:'a',lead_time_days:2},{id:'b',lead_time_days:5}];ctx.date.value='2026-12-18';ctx.select.value='a';
+run('bindExpectedDelivery(select,date,expected,suppliers)');assert.equal(ctx.expected.value,'2026-12-20');ctx.select.value='b';ctx.select.dispatchEvent({type:'change'});assert.equal(ctx.expected.value,'2026-12-23');ctx.expected.value='2026-12-30';ctx.expected.dispatchEvent({type:'input'});ctx.select.value='a';ctx.select.dispatchEvent({type:'change'});assert.equal(ctx.expected.value,'2026-12-30');
+assert.match(src,/auto_source_location:type==='USE'&&!positionId/);
+assert.match(src,/requestStockAction\(i,b.dataset.stockAction,b.dataset.positionId\|\|null\)/);
+assert.match(src,/if\(saving\|\|saved\)return/);
+console.log('PASS: low-stock and exact-bin drilldowns, QR collision/ambiguity, transfer report endpoints, stocktake drafts, automatic supplier dates and stock action routing.');
