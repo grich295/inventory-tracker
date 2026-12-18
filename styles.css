@@ -529,3 +529,14 @@ tbody tr:last-child td{border-bottom:0}
 .card[data-go][role="button"]:focus-visible { outline:3px solid currentColor; outline-offset:3px; }
 .position-actions { margin-top:.4rem; flex-wrap:wrap; }
 .app-inline-notice { overflow-wrap:anywhere; }
+
+/* Photo search and linked reference comparison */
+.photo-search-actions label.btn { cursor:pointer; margin:0; }
+.photo-search-query { display:flex; align-items:center; gap:1rem; margin:.8rem 0; }
+.photo-search-query[hidden],#photoSearchProgress[hidden],#photoStopComparison[hidden] { display:none!important; }
+.photo-search-query img { width:112px; max-width:40%; max-height:150px; object-fit:contain; border-radius:8px; background:#f1f5f9; }
+#photoSearchProgress { width:100%; margin:.5rem 0; }
+.photo-save-choice { display:flex; align-items:center; gap:.6rem; }
+.photo-save-choice input { width:auto; flex:none; }
+.photo-match-option .item-thumb { width:100px; height:90px; object-fit:contain; }
+.photo-match-option .item-row:focus-visible { outline:2px solid #2563eb; outline-offset:2px; }
