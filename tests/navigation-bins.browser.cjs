@@ -51,7 +51,7 @@ const fixture={
  await page.selectOption('#toLocationName','A store');assert.equal(await value('toBinRef'),'');
  await page.selectOption('#toLocationName','B store');assert.equal(await value('toBinRef'),'B12');
  await open('ADD','two');assert.equal(await value('toBinRefPreset'),'');assert.equal(await value('toBinRef'),'');
- await open('MOVE');assert.equal(await value('fromLocationName'),'B store');assert.equal(await value('fromBinRef'),'B12');await page.selectOption('#fromLocationName','A store');assert.equal(await value('fromBinRefPreset'),'A1');assert.equal(await value('fromBinRef'),'A1');
+ await open('MOVE');assert.equal(await value('fromLocationName'),'B store');assert.equal(await value('fromBinRef'),'B12');assert.equal(await value('toLocationName'),'');await page.selectOption('#fromLocationName','A store');assert.equal(await value('fromBinRefPreset'),'A1');assert.equal(await value('fromBinRef'),'A1');
  await open('USE');assert.equal(await value('fromLocationName'),'B store');assert.equal(await page.locator('#fromBinRef').count(),0);
  await open('ADJUST');assert.equal(await value('fromBinRef'),'B12');
  await page.evaluate(()=>testCore.openReceiveOrder('order'));assert.equal(await value('receiveBinPreset'),'B12');assert.equal(await value('receiveQty'),'5');
@@ -67,9 +67,13 @@ const fixture={
  // Back from modal returns to item list.
  await page.goBack();await page.locator('#itemSearch').waitFor();assert.equal(await page.locator('#modalBackdrop').count(),0);
  await page.evaluate(()=>testCore.findScanned('Screw'));assert.equal(await value('itemLocationFilter'),'');assert.equal(await page.locator('#itemList [data-item="three"]').count(),1);
- for(const p of ['dashboard','locations','orders','reports','history','help','stocktake','users','binsetup','legacy','backup']){
+ for(const p of ['dashboard','locations','orders','reports','help','stocktake','admin']){
  await page.locator('[data-page="'+p+'"]').click();assert.equal(await page.evaluate(()=>testCore.S.page),p);assert.equal(await page.locator('[data-page="'+p+'"].active').count(),1);
  }
+ for(const p of ['users','binsetup','safetybridge','legacy','backup']){
+ await page.locator('[data-page="admin"]').click();await page.locator('[data-go="'+p+'"]').click();assert.equal(await page.evaluate(()=>testCore.S.page),p);
+ }
+ await page.locator('[data-page="reports"]').click();await page.locator('[data-go="history"]').click();assert.equal(await page.evaluate(()=>testCore.S.page),'history');
  assert.deepEqual(errors,[]);console.log('PASS',viewport.width,'px: destinations, source, adjust, receipt, edit, manual entry, location filter, variant, QR fallback, Back and navigation');
  await context.close();
  }
