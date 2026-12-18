@@ -1,6 +1,6 @@
 {
-  "version": "8.7.27",
-  "build_id": "v8727-inventory-workflows",
+  "version": "8.7.28",
+  "build_id": "v8728-inventory-photo-search",
   "clean": true,
-  "notes": "Group menus, link exact positions and low stock, preserve drafts, and harden stock and receipt workflows."
+  "notes": "Improve local photo search, fitting and location references, QR identification and camera/gallery workflow."
 }
