@@ -1,6 +1,6 @@
 {
-  "version": "8.7.26",
-  "build_id": "v8726-inventory-navigation-bins",
+  "version": "8.7.27",
+  "build_id": "v8727-inventory-workflows",
   "clean": true,
-  "notes": "Synchronise stock bin defaults and source selection; repair filtered item and paint variant navigation."
+  "notes": "Group menus, link exact positions and low stock, preserve drafts, and harden stock and receipt workflows."
 }
