@@ -54,6 +54,8 @@
     safetyCatalogueLoading: false,
     safetyCatalogueAttempted: false,
     safetyBridgeEvents: [],
+    safetyEventsState: 'idle',
+    stocktakeDrafts: new Map(),
     safetyBridgeFeedback: [],
     safetySuggestions: [],
     safetySuggestionsGenerated: false,
@@ -66,6 +68,8 @@
     search: '',
     categoryFilter: '',
     locationFilter: '',
+    positionFilter: '',
+    lowStockFilter: false,
     categoryModel: null,
     selectedItemId: null,
     showArchived: false,
@@ -106,7 +110,7 @@
   // Browser/PWA navigation history. Android's Back button should move back
   // through Inventory Tracker before it is allowed to leave the app.
   let suppressNextPopstate = false;
-  const navState = (extra={}) => ({ inventoryTracker:true, page:S.page, ...extra });
+  const navState = (extra={}) => ({ inventoryTracker:true, page:S.page, itemFilters:{search:S.search,categoryFilter:S.categoryFilter,locationFilter:S.locationFilter,positionFilter:S.positionFilter,lowStockFilter:S.lowStockFilter,showArchived:S.showArchived},orderTab:S.orderTab, ...extra });
   function ensureNavigationHistory() {
     if(!S.session || S.passwordMode) return;
     const state=history.state;
@@ -129,21 +133,23 @@
     if(!S.session||S.passwordMode)return;
     const requested=new URL(location.href).searchParams.get('page');
     if(!requested)return;
-    const allowed=new Set(['dashboard','scan','items','locations','orders','stocktake','reports','history','help','users','binsetup','safetybridge','legacy','backup']);
+    const allowed=new Set(['dashboard','scan','items','locations','orders','stocktake','reports','history','help','admin','users','binsetup','safetybridge','legacy','backup']);
     if(!allowed.has(requested))return;
     let page=requested;
     if(effectiveRole()==='staff'){
-      const blocked=['locations','orders','reports','history','users','binsetup','safetybridge','legacy','backup'];
+      const blocked=['locations','orders','reports','history','admin','users','binsetup','safetybridge','legacy','backup'];
       if(blocked.includes(page)||(page==='stocktake'&&!assignedOpenStocktake()))page='dashboard';
     }
+    if(['admin','users','binsetup','safetybridge','legacy','backup'].includes(page)&&!canAdmin())page='dashboard';
     S.page=page;
     try{history.replaceState(history.state||{},'',location.pathname);}catch(_){}
   }
   function navigatePage(page,{replace=false,keepItemFilters=false}={}) {
     if(!page) return;
     const previousPage=S.page;
+    if(['admin','users','binsetup','safetybridge','legacy','backup'].includes(page)&&!canAdmin())page='dashboard';
     if(effectiveRole()==='staff'){
-      const blocked=['locations','orders','reports','history','users','binsetup','safetybridge','legacy','backup'];
+      const blocked=['locations','orders','reports','history','admin','users','binsetup','safetybridge','legacy','backup'];
       if(blocked.includes(page)||(page==='stocktake'&&!assignedOpenStocktake()))page='dashboard';
     }
     const modal=document.getElementById('modalBackdrop');
@@ -153,7 +159,7 @@
       if(history.state?.modal) replace=true;
     }
     if(page==='items'&&!keepItemFilters){
-      S.search='';S.categoryFilter='';S.locationFilter='';S.showArchived=false;
+      S.search='';S.categoryFilter='';S.locationFilter='';S.positionFilter='';S.lowStockFilter=false;S.showArchived=false;
     }
     S.page=page;
     S.selectedItemId=null;
@@ -214,7 +220,7 @@
   const canManage = () => ['admin','manager'].includes(effectiveRole());
   const canAdmin = () => effectiveRole()==='admin';
   const roleLabel = r => ({admin:'Admin',manager:'Manager',staff:'User'})[String(r||'staff')] || 'User';
-  function toggleAdminUserMode(){if(!actualCanAdmin())return;S.uiMode=isAdminUserMode()?'full':'user';try{localStorage.setItem(uiModeKey(S.profile?.id),S.uiMode)}catch{}if(isAdminUserMode()&&['locations','orders','stocktake','reports','history','users','binsetup','safetybridge','legacy','backup'].includes(S.page))S.page='dashboard';setNotice(isAdminUserMode()?'User mode on — your account remains Admin.':'Admin mode restored.');render()}
+  function toggleAdminUserMode(){if(!actualCanAdmin())return;S.uiMode=isAdminUserMode()?'full':'user';try{localStorage.setItem(uiModeKey(S.profile?.id),S.uiMode)}catch{}if(isAdminUserMode()&&['locations','orders','stocktake','reports','history','admin','users','binsetup','safetybridge','legacy','backup'].includes(S.page))S.page='dashboard';setNotice(isAdminUserMode()?'User mode on — your account remains Admin.':'Admin mode restored.');render()}
   const countsAsUsage = t => t?.transaction_type==='USE' && !t?.exclude_from_usage && (!t?.legacy_import || !t?.legacy_classification || t.legacy_classification==='USE');
   const itemPref = itemId => S.userPrefs.find(x=>x.item_id===itemId&&x.user_id===S.profile?.id) || null;
   // Database rows still represent exact stock positions, but users only manage
@@ -505,24 +511,22 @@
   }
 
   function setNotice(message, type='success') {
-    S.notice = { message, type };
-    setTimeout(() => {
-      if(S.notice?.message!==message)return;
-      S.notice=null;
-      // Never rebuild a live camera, modal form or in-progress stocktake just
-      // because a temporary message expired.
-      if(S.page==='scan'||document.getElementById('modalBackdrop')||document.querySelector('[data-stocktake-item]')){
-        const n=document.querySelector('main.content > .notice');
-        if(n)n.remove();
-        return;
-      }
-      render();
-    },4500);
+    const notice={message,type};S.notice=notice;
+    const host=document.querySelector('#modalBackdrop .modal')||document.querySelector('main.content');
+    if(host){
+      let el=host.querySelector(':scope > .app-inline-notice');
+      if(!el){el=document.createElement('div');el.className='app-inline-notice';host.prepend(el);}
+      el.className=`notice app-inline-notice ${type==='error'?'error':'success'}`;el.setAttribute('role',type==='error'?'alert':'status');el.textContent=message;
+    }
+    setTimeout(()=>{
+      if(S.notice!==notice)return;
+      S.notice=null;document.querySelectorAll('.app-inline-notice').forEach(el=>el.remove());
+    },type==='error'?12000:4500);
   }
 
   function noticeHtml() {
     if (!S.notice) return '';
-    return `<div class="notice ${S.notice.type === 'error' ? 'error' : 'success'}">${esc(S.notice.message)}</div>`;
+    return `<div class="notice app-inline-notice ${S.notice.type === 'error' ? 'error' : 'success'}">${esc(S.notice.message)}</div>`;
   }
 
   function parseError(e) {
@@ -829,6 +833,7 @@
       }
     } else {
       stopRealtime();
+      S.stocktakeDrafts.clear();S.safetyEventsState='idle';S.safetyBridgeEvents=[];S.safetyCatalogue=[];S.safetyCatalogueAttempted=false;
       S.profile = null; S.uiMode=null; S.uiModeUserId=null; S.profiles=[]; S.items=[]; S.locations=[]; S.balances=[]; S.transactions=[]; S.fullTransactions=null; S.fullTransactionsLoading=false; S.fullTransactionsError='';
     }
     applyLaunchPageFromUrl();
@@ -840,12 +845,14 @@
     stopScanner();
     ensureUiMode();
     if(S.session&&effectiveRole()==='staff'){
-      const blocked=['locations','orders','reports','history','users','binsetup','safetybridge','legacy','backup'];
+      const blocked=['locations','orders','reports','history','admin','users','binsetup','safetybridge','legacy','backup'];
       if(blocked.includes(S.page)||(S.page==='stocktake'&&!assignedOpenStocktake()))S.page='dashboard';
     }
+    if(S.session&&!canAdmin()&&['admin','users','binsetup','safetybridge','legacy','backup'].includes(S.page))S.page='dashboard';
     if (!S.session) return renderLogin();
     if (S.passwordMode) return renderPasswordUpdate();
-    app.innerHTML = shellHtml(pageHtml());
+    const parent=['users','binsetup','safetybridge','legacy','backup'].includes(S.page)?'admin':S.page==='history'?'reports':null;
+    app.innerHTML = shellHtml((parent?`<div class="toolbar"><button class="btn ghost" data-go="${parent}">← ${parent==='admin'?'Admin':'Reports'}</button></div>`:'')+pageHtml());
     bindShell();
     bindPage();
   }
@@ -912,25 +919,33 @@
   function shellHtml(content) {
     const nav = effectiveRole()==='staff'
       ? [['dashboard','Home'],['scan','Scan'],['items','Items'],['help','Help']]
-      : [['dashboard','Dashboard'],['scan','Scan'],['items','Items'],['locations','Locations'],['orders','Orders'],['reports','Reports'],['history','History'],['help','Help']];
-    if (canAdmin()) nav.push(['stocktake','Stocktake Admin'],['users','Users'],['binsetup','Bin Setup'],['safetybridge','Safety Bridge'],['legacy','Legacy'],['backup','Backup']);
+      : [['dashboard','Home'],['scan','Scan'],['items','Items'],['locations','Locations'],['orders','Orders'],['reports','Reports'],['help','Help']];
+    if(canAdmin()||assignedOpenStocktake()) nav.splice(nav.length-1,0,['stocktake','Stocktake']);
+    if(canAdmin()) nav.splice(nav.length-1,0,['admin','Admin']);
     const modeLabel=isAdminUserMode()?'User mode':'Admin';
     return `<div class="shell">
       <div class="topbar"><div><div class="brand">Inventory Tracker <span class="app-version-badge">v${APP_VERSION}</span></div><div class="userline">${esc(S.profile?.display_name || S.session.user.email)} · ${esc(actualCanAdmin()?modeLabel:roleLabel(effectiveRole()))}</div></div><div class="top-actions">${actualCanAdmin()?`<button class="btn secondary" id="viewModeBtn">${isAdminUserMode()?'Return to Admin':'Switch to User'}</button>`:''}<button class="btn secondary" id="logoutBtn">Sign out</button></div></div>
-      <div class="nav">${nav.map(([p,t])=>`<button data-page="${p}" class="${S.page===p?'active':''}">${t}</button>`).join('')}</div>
+      <div class="nav">${nav.map(([p,t])=>`<button data-page="${p}" class="${S.page===p||(p==='admin'&&['users','binsetup','safetybridge','legacy','backup'].includes(S.page))||(p==='reports'&&S.page==='history')?'active':''}">${t}</button>`).join('')}</div>
       <main class="content">${noticeHtml()}${offlineStatusHtml()}${content}</main>
     </div>`;
+  }
+
+  function adminHtml(){
+    if(!canAdmin())return '<div class="notice error">Admin access required.</div>';
+    return `<div class="card"><h2>Admin</h2><div class="grid cards">${[['users','Users','Manage accounts and permissions'],['binsetup','Bin Setup','Manage storage positions'],['safetybridge','Safety Bridge','Review training links'],['legacy','Legacy Review','Review imported usage'],['backup','Backup','Export inventory data']].map(([page,title,description])=>`<button class="btn ghost nav-card" data-go="${page}"><strong>${title}</strong><small>${description}</small></button>`).join('')}<button class="btn ghost nav-card" id="adminSecurityHealth"><strong>Security &amp; System Health</strong><small>View checks and alerts</small></button></div></div>`;
   }
 
   function bindShell() {
     document.getElementById('logoutBtn').onclick = () => {photoSearchCache.clear();photoSearchOwner='';sb.auth.signOut();};
     const modeBtn=document.getElementById('viewModeBtn');if(modeBtn)modeBtn.onclick=toggleAdminUserMode;
     document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => navigatePage(b.dataset.page));
+    const health=document.getElementById('adminSecurityHealth');if(health&&canAdmin())health.onclick=()=>void import('./security-health.js').then(module=>module.openSecurityHealth(sb,'inventory')).catch(e=>setNotice(parseError(e),'error'));
     const sync=document.getElementById('syncOfflineBtn');if(sync)sync.onclick=()=>syncOfflineQueue();
     const review=document.getElementById('reviewOfflineBtn');if(review)review.onclick=()=>showOfflineQueue();
   }
 
   function pageHtml() {
+    if(S.page==='admin')return adminHtml();
     if (S.page==='scan') return scanHtml();
     if (S.page==='items') return itemsHtml();
     if (S.page==='locations') return locationsHtml();
@@ -1284,7 +1299,7 @@
 
   function openUserDeliveries() {
     const outstanding=S.purchaseOrders.filter(o=>['OPEN','PART_RECEIVED'].includes(o.status));
-    showModal(`<header><div><h2>Receive deliveries</h2><div class="muted">Open orders waiting to be received</div></div><button class="close" data-close>×</button></header><div class="order-list">${outstanding.map(purchaseOrderCard).join('')||'<div class="notice good">No deliveries are waiting.</div>'}</div>`);
+    showModal(`<header data-delivery-list><div><h2>Receive deliveries</h2><div class="muted">Open orders waiting to be received</div></div><button class="close" data-close>×</button></header><div class="order-list">${outstanding.map(purchaseOrderCard).join('')||'<div class="notice good">No deliveries are waiting.</div>'}</div>`);
     document.querySelectorAll('[data-receive-order]').forEach(b=>b.onclick=e=>{e.stopPropagation();openReceiveOrder(b.dataset.receiveOrder);});
     document.querySelectorAll('[data-item]').forEach(el=>el.onclick=()=>openItem(el.dataset.item));
   }
@@ -1305,7 +1320,7 @@
       <div class="grid cards" style="margin-top:1rem">
         <div class="card"><div class="muted">Active items</div><div class="stat">${active.length}</div></div>
         <div class="card"><div class="muted">Units in stock</div><div class="stat">${qty(totalUnits)}</div></div>
-        ${userView?`<div class="card"><div class="muted">Used this month</div><div class="stat">${qty(usedMonth)}</div></div>`:`<div class="card" data-go="orders" data-order-tab-go="suggested" title="Open Suggested Orders"><div class="muted">Low-stock items</div><div class="stat">${low.length}</div></div><div class="card" data-go="orders" data-order-tab-go="requested" title="Open Requests"><div class="muted">Units requested</div><div class="stat">${qty(requestedUnits)}</div></div><div class="card" data-go="orders" data-order-tab-go="open" title="Open On Order"><div class="muted">Units on order</div><div class="stat">${qty(onOrderUnits)}</div></div><div class="card"><div class="muted">Used this month</div><div class="stat">${qty(usedMonth)}</div></div>`}
+        ${userView?`<div class="card"><div class="muted">Used this month</div><div class="stat">${qty(usedMonth)}</div></div>`:`<div class="card" data-go="items" data-low-stock-go="true" role="button" tabindex="0" title="View low-stock items"><div class="muted">Low-stock items</div><div class="stat">${low.length}</div></div><div class="card" data-go="orders" data-order-tab-go="requested" role="button" tabindex="0" title="Open Requests"><div class="muted">Units requested</div><div class="stat">${qty(requestedUnits)}</div></div><div class="card" data-go="orders" data-order-tab-go="open" role="button" tabindex="0" title="Open On Order"><div class="muted">Units on order</div><div class="stat">${qty(onOrderUnits)}</div></div><div class="card"><div class="muted">Used this month</div><div class="stat">${qty(usedMonth)}</div></div>`}
       </div>
       <div class="toolbar" style="margin-top:1rem"><button class="btn good" data-go="scan">Scan Stock QR</button><button class="btn" data-go="items">Manual search</button><button class="btn secondary" data-photo-search>Find item by photo</button>${canManage()?'<button class="btn secondary" id="dashAddItem">Add new item</button>':''}</div>
       ${S.offline?`<div class="notice warn"><strong>Offline stock mode:</strong> QR/manual search and stock Add, Use, Move and Adjust are available. Orders, user/admin changes, stocktake submission and other database changes need a connection. Any queued stock changes are checked against the live database when syncing.</div>`:''}
@@ -1508,6 +1523,8 @@
   function filteredItems() {
     const q=S.search.toLowerCase().trim();
     return S.items.filter(i=>S.showArchived?!i.active:i.active).filter(i=>{
+      if(S.lowStockFilter&&!(num(i.reorder_level)>0&&itemTotal(i.id)<=num(i.reorder_level)))return false;
+      if(S.positionFilter&&!itemPositions(i.id).some(b=>b.location_id===S.positionFilter))return false;
       if(S.categoryFilter && String(i.category||'')!==S.categoryFilter) return false;
       if(S.locationFilter&&!itemPositions(i.id).some(b=>num(b.quantity)>0&&byId(S.locations,b.location_id)?.location_name===S.locationFilter))return false;
       if(!q) return true;
@@ -1519,12 +1536,13 @@
   function itemsHtml() {
     const filtered=filteredItems();
     const reviewCount=canManage()?categoryReviewRows().length:0;
-    return `<div class="toolbar"><button class="btn secondary" data-photo-search>Find item by photo</button><input id="itemSearch" value="${esc(S.search)}" placeholder="Search item, code, location or bin"><select id="itemLocationFilter" aria-label="Stock location"><option value="">All locations</option>${locationNames().map(name=>`<option value="${esc(name)}" ${S.locationFilter===name?'selected':''}>${esc(name)}</option>`).join('')}</select><select id="categoryFilter"><option value="">All categories</option>${categoryNames().map(c=>`<option value="${esc(c)}" ${S.categoryFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select>${canManage()?`<button class="btn" id="addItemBtn">Add new item</button><button class="btn ${reviewCount?'warn':'ghost'}" id="categoryReviewBtn">Category Review${reviewCount?` (${reviewCount})`:' ✓'}</button>`:''}${canAdmin()?`<button class="btn ghost" id="toggleArchivedBtn">${S.showArchived?'Active items':'Archived items'}</button><button class="btn ghost" id="manageCategoriesBtn">Categories</button>`:''}</div>
+    return `${(S.lowStockFilter||S.positionFilter)?`<div class="notice"><strong>${S.lowStockFilter?"Low-stock items":esc(locationLabel(byId(S.locations,S.positionFilter)))}</strong> <button class="btn ghost small" id="clearItemDrilldown">Clear filter</button></div>`:""}<div class="toolbar"><button class="btn secondary" data-photo-search>Find item by photo</button><input id="itemSearch" value="${esc(S.search)}" placeholder="Search item, code, location or bin"><select id="itemLocationFilter" aria-label="Stock location"><option value="">All locations</option>${locationNames().map(name=>`<option value="${esc(name)}" ${S.locationFilter===name?'selected':''}>${esc(name)}</option>`).join('')}</select><select id="categoryFilter"><option value="">All categories</option>${categoryNames().map(c=>`<option value="${esc(c)}" ${S.categoryFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select>${canManage()?`<button class="btn" id="addItemBtn">Add new item</button><button class="btn ${reviewCount?'warn':'ghost'}" id="categoryReviewBtn">Category Review${reviewCount?` (${reviewCount})`:' ✓'}</button>`:''}${canAdmin()?`<button class="btn ghost" id="toggleArchivedBtn">${S.showArchived?'Active items':'Archived items'}</button><button class="btn ghost" id="manageCategoriesBtn">Categories</button>`:''}</div>
       <div id="itemCount" class="muted" style="margin-bottom:.6rem">${filtered.length} item${filtered.length===1?'':'s'}</div>
       <div id="itemList" class="item-list">${filtered.map(itemRowHtml).join('') || '<div class="card">No matching items.</div>'}</div>`;
   }
 
   function refreshItemSearchResults() {
+    if(history.state?.inventoryTracker&&!history.state.modal)history.replaceState(navState({modal:false}),'',location.href);
     const filtered=filteredItems();
     const count=document.getElementById('itemCount'), list=document.getElementById('itemList');
     if(count) count.textContent=`${filtered.length} item${filtered.length===1?'':'s'}`;
@@ -1545,7 +1563,7 @@
       const units=balances.reduce((a,b)=>a+num(b.quantity),0);
       const items=new Set(balances.map(b=>b.item_id));
       const controlled=controlledBinSummary(name);
-      return `<div class="card"><div class="muted">Location</div><div class="item-title" style="margin:.2rem 0 .45rem">${esc(name)}</div><div class="stat">${qty(units)}</div><div class="muted">${items.size} item${items.size===1?'':'s'} · total units</div>${controlled?`<div class="badge good" style="margin-top:.55rem">${esc(controlled)}</div>`:'<div class="badge muted" style="margin-top:.55rem">Manual Bin Ref</div>'}<div class="actions"><button type="button" class="btn secondary" data-location-stock="${esc(name)}">View stock</button></div>${canManage()?`<div class="actions"><button class="btn ghost" data-rename-location="${esc(name)}">Rename</button><button class="btn danger" data-delete-location="${esc(name)}">Delete</button></div>`:''}</div>`;
+      return `<div class="card"><div class="muted">Location</div><div class="item-title" style="margin:.2rem 0 .45rem">${esc(name)}</div><div class="stat">${qty(units)}</div><div class="muted">${items.size} item${items.size===1?'':'s'} · total units</div>${controlled?`<div class="badge good" style="margin-top:.55rem">${esc(controlled)}</div>`:'<div class="badge muted" style="margin-top:.55rem">Manual Bin Ref</div>'}<div class="actions"><button type="button" class="btn secondary" data-location-stock="${esc(name)}">View stock</button></div><details><summary>Bins</summary><div class="actions">${positionsForLocation(name).map(p=>`<button class="btn ghost small" type="button" data-position-stock="${esc(p.id)}">${esc(effectiveBinCode(p)||"Unallocated")} · ${qty(positive.filter(b=>b.location_id===p.id).reduce((a,b)=>a+num(b.quantity),0))}</button>`).join("")}</div></details>${canManage()?`<div class="actions"><button class="btn ghost" data-rename-location="${esc(name)}">Rename</button><button class="btn danger" data-delete-location="${esc(name)}">Delete</button></div>`:''}</div>`;
     }).join('');
     return `<div class="toolbar">${canManage()?'<button class="btn" id="addLocationBtn">Add location</button>':''}${canAdmin()?'<button class="btn secondary" data-go="binsetup">Bin Setup</button>':''}</div>
       <div class="card"><h2>Locations</h2><p class="muted">Locations can use a controlled bin dropdown or a flexible manual Bin Ref. Admin can create and change controlled bin lists at any time from <strong>Bin Setup</strong>.</p></div>
@@ -1713,8 +1731,7 @@
     }
     if(r.item) list=list.filter(t=>t.item_id===r.item);
     if(r.user) list=list.filter(t=>(t.user_id||'legacy')===r.user);
-    if(r.location) list=list.filter(t=>[t.from_location_id,t.to_location_id].some(id=>locationNameForId(id)===r.location));
-    if(r.bin) list=list.filter(t=>[t.from_location_id,t.to_location_id].some(id=>binRefForId(id).toLowerCase()===r.bin.trim().toLowerCase()));
+    if(r.location||r.bin)list=list.filter(t=>[t.from_location_id,t.to_location_id].some(id=>id&&(!r.location||locationNameForId(id)===r.location)&&(!r.bin||binRefForId(id).toLowerCase()===r.bin.trim().toLowerCase())));
     return list;
   }
 
@@ -1738,7 +1755,7 @@
     }
     const activityRows=[...userActivity.entries()].map(([id,g])=>`<tr><td>${esc(id==='legacy'?'Legacy import':userName(id))}</td><td>${qty(g.ADD)}</td><td>${qty(g.USE)}</td><td>${qty(g.MOVE)}</td><td>${qty(g.ADJUST)}</td><td>${g.count}</td></tr>`).join('');
 
-    return `<div class="card"><h2>Usage & activity reports</h2>
+    return `<div class="card"><div class="row-between"><h2>Usage & activity reports</h2><button class="btn ghost" data-go="history">Audit history</button></div>
       <div class="form-grid">
         <div><label>Period</label><select id="reportPeriod"><option value="month" ${S.report.period==='month'?'selected':''}>This month</option><option value="all" ${S.report.period==='all'?'selected':''}>All time</option><option value="custom" ${S.report.period==='custom'?'selected':''}>Custom dates</option></select></div>
         <div><label>Item</label><select id="reportItem"><option value="">All items</option>${S.items.filter(i=>i.active).map(i=>`<option value="${i.id}" ${S.report.item===i.id?'selected':''}>${esc(i.name)}</option>`).join('')}</select></div>
@@ -2144,6 +2161,8 @@
   }
   function stocktakeItemsFor(taskId){return S.stocktakeItems.filter(x=>x.task_id===taskId);}
 
+  function stocktakeDraftKey(row){return JSON.stringify([S.profile?.id,row.task_id,row.id,row.item_id,row.location_id,num(row.expected_quantity)]);}
+  function stocktakeDraftValue(row){return S.stocktakeDrafts.get(stocktakeDraftKey(row))??row.counted_quantity??'';}
   function stocktakeHtml() {
     const task=assignedOpenStocktake();
     const myHistory=S.stocktakeTasks.filter(t=>t.assigned_user_id===S.profile?.id&&t.status==='COMPLETED').slice(0,10);
@@ -2154,7 +2173,7 @@
       const bin=effectiveBinCode(pos)||'No bin ref recorded';
       return `<tr>
         <td class="stocktake-item-cell">
-          <strong>${esc(itemName(x.item_id))}</strong>
+          <button type="button" class="btn ghost small" data-item="${esc(x.item_id)}">${esc(itemName(x.item_id))}</button>
           ${item?.item_code?`<div class="muted stocktake-item-code">${esc(item.item_code)}</div>`:''}
         </td>
         <td class="stocktake-position-cell">
@@ -2162,7 +2181,7 @@
           <div class="stocktake-position-line"><span>Bin Ref</span><strong>${esc(bin)}</strong></div>
         </td>
         <td data-label="Expected" class="stocktake-expected">${qty(x.expected_quantity)}</td>
-        <td data-label="Counted"><input class="stocktake-count" data-stocktake-item="${x.id}" type="number" inputmode="decimal" min="0" step="0.01" value="${x.counted_quantity??''}" placeholder="Count"></td>
+        <td data-label="Counted"><input class="stocktake-count" data-stocktake-item="${x.id}" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(stocktakeDraftValue(x))}" placeholder="Count"></td>
       </tr>`;
     }).join(''):'';
 
@@ -2177,6 +2196,10 @@
 
   function bindStocktake() {
     const liveTask=assignedOpenStocktake();
+    if(liveTask){
+      const rows=stocktakeItemsFor(liveTask.id);
+      document.querySelectorAll('[data-stocktake-item]').forEach(input=>input.addEventListener('input',()=>{const row=rows.find(r=>r.id===input.dataset.stocktakeItem);if(row)S.stocktakeDrafts.set(stocktakeDraftKey(row),input.value);}));
+    }
     if(liveTask&&!S.stocktakeRefreshBusy){
       S.stocktakeRefreshBusy=true;
       sb.rpc('refresh_stocktake_task_positions_v868',{p_task_id:liveTask.id}).then(async({data,error})=>{
@@ -2193,14 +2216,15 @@
       const task=assignedOpenStocktake(); if(!task)return;
       const rows=stocktakeItemsFor(task.id);
       const values=new Map([...document.querySelectorAll('[data-stocktake-item]')].map(x=>[x.dataset.stocktakeItem,x.value]));
-      if(rows.some(r=>values.get(r.id)==='')){setNotice('Enter a counted quantity for every stocktake item.','error');render();return;}
-      const counts=rows.map(r=>({id:r.id,counted:num(values.get(r.id))}));
-      if(counts.some(x=>!Number.isFinite(x.counted)||x.counted<0)){setNotice('Every count must be zero or more.','error');render();return;}
-      complete.disabled=true;
+      if(rows.some(r=>!values.has(r.id)||values.get(r.id).trim()==='')){setNotice('Enter a counted quantity for every stocktake item.','error');return;}
+      const counts=rows.map(r=>({id:r.id,counted:Number(values.get(r.id))}));
+      if(counts.some(x=>!Number.isFinite(x.counted)||x.counted<0)){setNotice('Every count must be zero or more.','error');return;}
+      if(complete.disabled)return;complete.disabled=true;
       try{
         const {data,error}=await sb.rpc('complete_stocktake_task_v870',{p_task_id:task.id,p_counts:counts});
         if(error)throw error;
-        await loadData();
+        rows.forEach(r=>S.stocktakeDrafts.delete(stocktakeDraftKey(r)));
+        try{await loadData();}catch(err){setNotice('Stocktake saved. Refresh before completing another count.','error');return;}
         const adjustments=Number(data?.adjustments||0);
         setNotice(`Stocktake completed · ${adjustments} audited adjustment${adjustments===1?'':'s'} recorded.`);
         if(effectiveRole()==='staff')S.page='dashboard';
@@ -2214,7 +2238,7 @@
           return;
         }
         setNotice(msg,'error');
-        render();
+        if(complete.isConnected)complete.disabled=false;
       }
     };
     document.querySelectorAll('[data-reassign-task]').forEach(sel=>sel.onchange=async()=>{
@@ -2275,7 +2299,7 @@
     return `<div class="card"><h2>Safety Bridge <span class="badge ${settings.enabled?'good':''}">${settings.enabled?'ENABLED':'DISABLED'}</span></h2><p class="muted">Link between Inventory Tracker and Safety Tracker. Checks happen only when a user taps <strong>Use stock</strong>. Add, Move and Adjust are never checked. Training due within 7 days warns amber; due/overdue training gets one final warned Use, then blocks until completed.</p><div class="notice ${settings.enabled?'warn':''}">${settings.enabled?'<strong>Bridge is ON.</strong> Approved links warn 7 days before training is due. Due/overdue training allows one final warned Use, then blocks further Use until completed.':'<strong>Bridge is OFF.</strong> Inventory works exactly as before while you review suggested links.'}</div><label class="ack-check"><input id="safetyBridgeEnabled" type="checkbox" ${settings.enabled?'checked':''}> Enable Safety Bridge</label><p class="muted">This switch saves immediately. Turning it off only disables Safety checks/navigation; it does not delete approved links, reports, or the stored Safety Tracker URL. Turning it back on reuses the existing links automatically.</p></div>
     <div class="card" style="margin-top:1rem"><h3>Suggested links — review first</h3><p class="muted">Inventory compares item names and categories with approved Safety Tracker records. Nothing becomes active until you approve it. Approvals and “Not relevant” decisions are remembered and improve later suggestions.</p><div class="actions"><button class="btn" id="generateSafetySuggestions" type="button">${S.safetySuggestionsGenerated?'Refresh suggestions':'Find suggested links'}</button><button class="btn secondary" id="refreshSafetyCatalogue" type="button">Refresh Safety documents</button></div><div style="margin-top:1rem">${S.safetySuggestionsGenerated?suggestionRows:'<p class="muted">Press Find suggested links to create a review list.</p>'}</div></div>
     <div class="card" style="margin-top:1rem"><h3>Review / manually link an item</h3><label>Inventory item<select id="safetyBridgeItem">${activeItems.map(i=>`<option value="${i.id}" ${i.id===selected?'selected':''}>${esc(i.name)}</option>`).join('')}</select></label><div id="safetyBridgeLinks" style="margin-top:.8rem">${linkRows}</div><div class="form-grid" style="margin-top:1rem"><label>Safety requirement<select id="safetyCatalogueSelect"><option value="">${S.safetyCatalogueLoading?'Loading Safety Tracker…':'Select approved safety record'}</option>${options}</select></label><div class="actions align-end"><button class="btn" id="addSafetyLink" type="button" ${!options?'disabled':''}>Approve link</button></div></div></div>
-    <div class="card" style="margin-top:1rem"><h3>Stopped / cancelled Use attempts</h3><p class="muted">Records blocked, cancelled, successful rechecks and connection failures. It does not alter stock.</p><div class="table-wrap"><table><thead><tr><th>When</th><th>User</th><th>Item</th><th>Event</th><th>Qty</th><th>Safety requirement</th></tr></thead><tbody>${eventRows||'<tr><td colspan="6">No Safety Bridge events yet.</td></tr>'}</tbody></table></div></div>`;
+    <div class="card" style="margin-top:1rem"><div class="row-between"><h3>Stopped / cancelled Use attempts</h3><button class="btn ghost small" id="refreshSafetyEvents" type="button">Refresh events</button></div><p class="muted">Records blocked, cancelled, successful rechecks and connection failures. It does not alter stock.</p><div class="table-wrap"><table><thead><tr><th>When</th><th>User</th><th>Item</th><th>Event</th><th>Qty</th><th>Safety requirement</th></tr></thead><tbody>${eventRows||'<tr><td colspan="6">No Safety Bridge events yet.</td></tr>'}</tbody></table></div></div>`;
   }
 
   async function loadSafetyCatalogue(force=false){
@@ -2289,7 +2313,9 @@
     finally{S.safetyCatalogueLoading=false;if(S.page==='safetybridge')render();}
   }
   async function loadSafetyBridgeEvents(){
-    try{const {data,error}=await sb.rpc('safety_bridge_event_report_v836',{p_limit:150});if(error)throw error;S.safetyBridgeEvents=data||[];}catch(e){console.warn('Safety Bridge report unavailable',e);S.safetyBridgeEvents=[];}
+    if(S.safetyEventsState==='loading')return;
+    S.safetyEventsState='loading';
+    try{const {data,error}=await sb.rpc('safety_bridge_event_report_v836',{p_limit:150});if(error)throw error;S.safetyBridgeEvents=data||[];S.safetyEventsState='loaded';}catch(e){console.warn('Safety Bridge report unavailable',e);S.safetyEventsState='error';setNotice('Could not load Safety Bridge events. Use Refresh events to retry.','error');}
   }
   function bindSafetyBridge(){
     if(!canAdmin())return;
@@ -2302,7 +2328,9 @@
     document.querySelectorAll('[data-reject-safety-suggestion]').forEach(b=>b.onclick=async()=>{const x=S.safetySuggestions[Number(b.dataset.rejectSafetySuggestion)];if(!x)return;try{await saveSafetyFeedback(x,'REJECTED');await loadData({transactions:false});generateSafetySuggestions();setNotice('Marked not relevant. Future suggestions will learn from this.');render();}catch(e){setNotice(parseError(e),'error');render();}});
     const add=document.getElementById('addSafetyLink');if(add)add.onclick=async()=>{const sel=document.getElementById('safetyCatalogueSelect');if(!sel?.value||!S.selectedItemId)return;const [kind,id]=sel.value.split('|');const entry=S.safetyCatalogue.find(x=>x.target_kind===kind&&x.target_id===id);if(!entry)return;const x={item_id:S.selectedItemId,entry};try{const {error}=await sb.rpc('save_safety_bridge_item_link_v836',{p_item_id:S.selectedItemId,p_target_kind:entry.target_kind,p_safety_target_id:entry.target_id,p_safety_reference:entry.reference||null,p_safety_title:entry.title,p_safety_type:entry.type||null});if(error)throw error;await saveSafetyFeedback(x,'APPROVED');await loadData({transactions:false});S.safetySuggestionsGenerated=false;setNotice('Safety requirement approved and linked to inventory item.');render();}catch(e){setNotice(parseError(e),'error');render();}};
     if(!S.safetyCatalogue.length&&!S.safetyCatalogueLoading&&!S.safetyCatalogueAttempted)setTimeout(()=>loadSafetyCatalogue(),0);
-    if(!S.safetyBridgeEvents.length)setTimeout(async()=>{await loadSafetyBridgeEvents();if(S.page==='safetybridge')render();},0);
+    const refreshEvents=async()=>{await loadSafetyBridgeEvents();if(S.page==='safetybridge')render();};
+    const eventButton=document.getElementById('refreshSafetyEvents');if(eventButton)eventButton.onclick=refreshEvents;
+    if(S.safetyEventsState==='idle')void refreshEvents();
   }
 
   function legacyReviewHtml() {
@@ -2546,7 +2574,13 @@ Keep this file somewhere secure.
 
   function bindPage() {
     document.querySelectorAll('[data-photo-search]').forEach(b=>b.onclick=openPhotoSearch);
-    document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{if(b.dataset.orderTabGo)S.orderTab=b.dataset.orderTabGo;navigatePage(b.dataset.go);});
+    document.querySelectorAll('[data-go]').forEach(b=>{
+      const go=()=>{if(b.dataset.orderTabGo)S.orderTab=b.dataset.orderTabGo;
+        if(b.dataset.lowStockGo){Object.assign(S,{search:'',categoryFilter:'',locationFilter:'',positionFilter:'',lowStockFilter:true,showArchived:false});navigatePage('items',{keepItemFilters:true});}
+        else navigatePage(b.dataset.go);
+      };
+      b.onclick=go;if(b.getAttribute('role')==='button')b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}};
+    });
     document.querySelectorAll('[data-item]').forEach(el=>el.onclick=()=>openItem(el.dataset.item));
     if(['reports','history','legacy'].includes(S.page)&&!S.fullTransactions){
       const retry=document.getElementById('retryFullHistory');
@@ -3050,15 +3084,19 @@ Keep this file somewhere secure.
   function findScanned(value) {
     if(!value) return;
     const v=value.trim().toLowerCase();
-    const exact=S.items.find(i=>i.active && [i.qr_value,i.item_code,i.name].some(x=>String(x||'').trim().toLowerCase()===v));
-    if(exact) return openItem(exact.id);
-    S.search=value; setNotice('No exact QR match. Showing manual search results.','error'); S.categoryFilter='';S.locationFilter='';S.showArchived=false;navigatePage('items',{keepItemFilters:true});
+    const active=S.items.filter(i=>i.active);
+    const matches=field=>active.filter(i=>String(i[field]||'').trim().toLowerCase()===v);
+    const exact=matches('qr_value');const codes=exact.length?exact:matches('item_code');const candidates=codes.length?codes:matches('name');
+    if(candidates.length===1)return openItem(candidates[0].id);
+    S.search=value; S.categoryFilter='';S.locationFilter='';S.positionFilter='';S.lowStockFilter=false;S.showArchived=false;
+    setNotice(candidates.length>1?'Multiple exact matches. Select the correct item.':'No exact QR match. Showing manual search results.','error');navigatePage('items',{keepItemFilters:true});
   }
 
   function bindItems() {
     const inp=document.getElementById('itemSearch');
     inp.oninput=()=>{S.search=inp.value; clearTimeout(inp._t); inp._t=setTimeout(refreshItemSearchResults,120);};
-    const loc=document.getElementById('itemLocationFilter');if(loc)loc.onchange=()=>{S.locationFilter=loc.value;refreshItemSearchResults();};
+    const clear=document.getElementById('clearItemDrilldown');if(clear)clear.onclick=()=>{S.positionFilter='';S.lowStockFilter=false;render();};
+    const loc=document.getElementById('itemLocationFilter');if(loc)loc.onchange=()=>{S.locationFilter=loc.value;S.positionFilter='';render();};
     const cat=document.getElementById('categoryFilter'); if(cat) cat.onchange=()=>{S.categoryFilter=cat.value;refreshItemSearchResults();};
     const add=document.getElementById('addItemBtn'); if(add) add.onclick=openAddItem;
     const archived=document.getElementById('toggleArchivedBtn'); if(archived) archived.onclick=()=>{S.showArchived=!S.showArchived;S.search='';render();};
@@ -3068,7 +3106,8 @@ Keep this file somewhere secure.
   }
 
   function bindLocations() {
-    document.querySelectorAll('[data-location-stock]').forEach(b=>b.onclick=()=>{S.locationFilter=b.dataset.locationStock;S.search='';S.categoryFilter='';S.showArchived=false;navigatePage('items',{keepItemFilters:true});});
+    document.querySelectorAll('[data-location-stock]').forEach(b=>b.onclick=()=>{S.locationFilter=b.dataset.locationStock;S.search='';S.categoryFilter='';S.positionFilter='';S.lowStockFilter=false;S.showArchived=false;navigatePage('items',{keepItemFilters:true});});
+    document.querySelectorAll('[data-position-stock]').forEach(b=>b.onclick=()=>{const p=byId(S.locations,b.dataset.positionStock);if(!p)return;Object.assign(S,{positionFilter:p.id,locationFilter:p.location_name,search:'',categoryFilter:'',lowStockFilter:false,showArchived:false});navigatePage('items',{keepItemFilters:true});});
     const b=document.getElementById('addLocationBtn'); if(b) b.onclick=openAddLocation;
     document.querySelectorAll('[data-rename-location]').forEach(btn=>btn.onclick=()=>openRenameLocation(btn.dataset.renameLocation));
     document.querySelectorAll('[data-delete-location]').forEach(btn=>btn.onclick=()=>openDeleteLocation(btn.dataset.deleteLocation));
@@ -3089,6 +3128,14 @@ Keep this file somewhere secure.
     document.querySelectorAll('[data-cancel-order]').forEach(b=>b.onclick=e=>{e.stopPropagation();openCancelOrder(b.dataset.cancelOrder);});
   }
 
+
+  function bindExpectedDelivery(select,date,expected,suppliers){
+    if(!date||!expected)return;
+    let manual=!!expected.value;
+    const refresh=()=>{if(manual)return;const supplier=byId(suppliers,select.value);const d=new Date(date.value+'T12:00:00');if(!supplier||supplier.lead_time_days==null||!Number.isFinite(d.getTime())){expected.value='';return;}d.setDate(d.getDate()+num(supplier.lead_time_days));expected.value=orderLocalDate(d);};
+    expected.addEventListener('input',()=>{manual=!!expected.value;});
+    select.addEventListener('change',refresh);date.addEventListener('change',refresh);refresh();
+  }
 
   function openCreateOrder(itemId, mode='OPEN') {
     if(!canManage()){setNotice('Admin or manager access required to manage ordering.','error');render();return;}
@@ -3127,15 +3174,8 @@ Keep this file somewhere secure.
       const supplier=byId(S.itemSuppliers,sel.value);
       name.value=supplier?.supplier_name||'';
       ref.value=supplier?.supplier_ref||'';
-      const exp=document.getElementById('orderExpected');
-      if(exp&&supplier?.lead_time_days!=null&&!exp.value){
-        const d=new Date();d.setDate(d.getDate()+num(supplier.lead_time_days));exp.value=d.toISOString().slice(0,10);
-      }
     };
-    if(!isRequest&&preferred?.lead_time_days!=null){
-      const d=new Date();d.setDate(d.getDate()+num(preferred.lead_time_days));
-      document.getElementById('orderExpected').value=d.toISOString().slice(0,10);
-    }
+    if(!isRequest)bindExpectedDelivery(sel,document.getElementById('newOrderDate'),document.getElementById('orderExpected'),suppliers);
     document.getElementById('createOrderForm').onsubmit=async e=>{
       e.preventDefault();
       const quantity=num(document.getElementById('orderQty').value);
@@ -3191,6 +3231,7 @@ Keep this file somewhere secure.
       <div class="actions"><button class="btn good" type="submit">Confirm ordered</button></div></form>`);
     const select=document.getElementById('confirmSupplier');
     select.onchange=()=>{const row=byId(suppliers,select.value);if(row){document.getElementById('confirmSupplierName').value=row.supplier_name;document.getElementById('confirmSupplierRef').value=row.supplier_ref||'';}};
+    bindExpectedDelivery(select,document.getElementById('confirmOrderedOn'),document.getElementById('confirmOrderExpected'),suppliers);
     document.getElementById('confirmRequestForm').onsubmit=async e=>{
       e.preventDefault();
       const amount=num(document.getElementById('confirmOrderQty').value);
@@ -3326,7 +3367,7 @@ Keep this file somewhere secure.
   function openReceiveOrder(orderId) {
     const order=byId(S.purchaseOrders,orderId); if(!order)return;
     const item=byId(S.items,order.item_id); const remaining=orderRemaining(order);
-    if(remaining<=0){setNotice('This order has already been fully received.','error');render();return;}
+    if(!['OPEN','PART_RECEIVED'].includes(order.status)||remaining<=0){setNotice('This order is no longer awaiting receipt.','error');render();return;}
     if(!locationNames().length){setNotice('Add a location before receiving stock.','error');render();return;}
     showModal(`<header><div><h2>Receive delivery</h2><div class="muted">${esc(item?.name||'Item')}</div></div><button class="close" data-close>×</button></header>
       <form id="receiveOrderForm">
@@ -3345,24 +3386,28 @@ Keep this file somewhere secure.
       </form>`);
     bindBinRefSuggestions('receiveLocation','receiveBin','receiveBinList',activeLocations(),null,false,item?itemDefaultPosition(item):null);
     if(item) applyItemDefaultDestination(item,'receiveLocation','receiveBin');
-    document.getElementById('receiveOrderForm').onsubmit=async e=>{
-      e.preventDefault();
+    const form=document.getElementById('receiveOrderForm'),button=form.querySelector('button[type=submit]');
+    let saving=false,saved=false;
+    form.onsubmit=async e=>{
+      e.preventDefault();if(saving||saved)return;
+      const amount=num(document.getElementById('receiveQty').value),notes=document.getElementById('receiveNotes').value.trim()||null;
+      const location=document.getElementById('receiveLocation').value,bin=document.getElementById('receiveBin').value;
+      if(amount<=0||amount>remaining||!location){setNotice('Enter a valid quantity and storage location.','error');return;}
+      saving=true;button.disabled=true;button.textContent='Saving…';
       try{
-        const amount=num(document.getElementById('receiveQty').value);
-        if(amount<=0||amount>remaining){setNotice(`Enter an amount between 0 and ${qty(remaining)}.`, 'error');return;}
-        const locationId=await ensurePosition(document.getElementById('receiveLocation').value,document.getElementById('receiveBin').value);
-        const {error}=await sb.rpc('receive_purchase_order',{
-          p_order_id:orderId,
-          p_quantity:amount,
-          p_to_location_id:locationId,
-          p_notes:document.getElementById('receiveNotes').value.trim()||null
-        });
+        const locationId=await ensurePosition(location,bin);
+        const {error}=await sb.rpc('receive_purchase_order',{p_order_id:orderId,p_quantity:amount,p_to_location_id:locationId,p_notes:notes});
         if(error)throw error;
-        await loadData();closeModal();
+        saved=true;
+        try{await loadData();}catch(err){closeModal();setNotice('Receipt saved, but the list could not refresh. Refresh before receiving again.','error');render();return;}
+        const returnToDeliveries=effectiveRole()==='staff'&&S.page==='dashboard';
+        if(!returnToDeliveries)closeModal();
         const updated=byId(S.purchaseOrders,orderId);
-        setNotice(updated&&orderRemaining(updated)>0?`${item.name}: ${qty(amount)} received. ${qty(orderRemaining(updated))} still on order.`:`${item.name}: delivery completed.`);
-        render();
-      }catch(err){setNotice(parseError(err),'error');}
+        setNotice(updated&&orderRemaining(updated)>0?`${itemName(order.item_id)}: ${qty(amount)} received. ${qty(orderRemaining(updated))} still on order.`:`${itemName(order.item_id)}: delivery completed.`);
+        if(S.page==='orders')S.orderTab='open';
+        render();if(returnToDeliveries)openUserDeliveries();
+      }catch(err){setNotice(isNetworkError(err)?'Receipt could not be confirmed. Refresh the order before attempting another receipt.':parseError(err),'error');if(isNetworkError(err))saved=true;}
+      finally{saving=false;if(!saved&&form.isConnected){button.disabled=false;button.textContent='Confirm receipt';}}
     };
   }
 
@@ -3607,7 +3652,7 @@ Keep this file somewhere secure.
     if(error)throw error;
     return data===true;
   }
-  function showSafetyBlockedGate(item,result){
+  function showSafetyBlockedGate(item,result,positionId=null){
     const rows=[...(result?.hard_blocking||[]),...(result?.overdue||[])];
     const list=safetyAttentionRows(rows);
     const appUrl=result?.safety_app_url||S.safetyBridgeSettings?.safety_tracker_url||'https://grich295.github.io/Safety-tracker/';
@@ -3616,44 +3661,44 @@ Keep this file somewhere secure.
     const b=document.getElementById('safetyRecheckBtn');
     if(b)b.onclick=async()=>{
       b.disabled=true;b.textContent='Checking…';
-      try{S.safetyGate=null;closeModal();await requestStockAction(item,'USE');}catch(e){setNotice(parseError(e),'error');render();}
+      try{S.safetyGate=null;await requestStockAction(item,'USE',positionId);}catch(e){setNotice(parseError(e),'error');render();}
     };
   }
-  function showSafetyDueSoonWarning(item,result){
+  function showSafetyDueSoonWarning(item,result,positionId=null){
     const rows=result?.warnings||[];
     const list=safetyAttentionRows(rows);
     const appUrl=result?.safety_app_url||S.safetyBridgeSettings?.safety_tracker_url||'https://grich295.github.io/Safety-tracker/';
     showModal(`<header><div><h2>Training due soon</h2><div class="muted">${esc(item.name)}</div></div><button class="close" data-close>×</button></header><div class="notice warn"><strong>Amber warning.</strong> Required training is due within 7 days. You can use this stock now, but please complete the training before it becomes due.</div><div class="safety-gap-list">${list}</div><div class="actions"><button class="btn warn" id="safetyContinueSoon" type="button">Continue to Use stock</button><a class="btn ghost" href="${esc(appUrl)}" target="_blank" rel="noopener">Open Safety Tracker</a><button class="btn ghost" data-close type="button">Cancel</button></div>`);
-    document.getElementById('safetyContinueSoon').onclick=async()=>{await recordSafetyBridgeEvent(item.id,'DUE_SOON_WARNING',safetySnapshot(result));closeModal();openStockAction(item,'USE');};
+    document.getElementById('safetyContinueSoon').onclick=async()=>{await recordSafetyBridgeEvent(item.id,'DUE_SOON_WARNING',safetySnapshot(result));openStockAction(item,'USE',positionId);};
   }
-  function showSafetyFinalWarning(item,result){
+  function showSafetyFinalWarning(item,result,positionId=null){
     const rows=result?.overdue||[];
     const list=safetyAttentionRows(rows);
     const appUrl=result?.safety_app_url||S.safetyBridgeSettings?.safety_tracker_url||'https://grich295.github.io/Safety-tracker/';
     showModal(`<header><div><h2>Final training warning</h2><div class="muted">${esc(item.name)}</div></div><button class="close" data-close>×</button></header><div class="notice error"><strong>Training is due or overdue.</strong> You may take this stock <strong>this time only</strong>. After this Use is recorded, the next attempt will be blocked until the training is completed.</div><div class="safety-gap-list">${list}</div><div class="actions"><button class="btn danger" id="safetyContinueFinal" type="button">I understand — continue this time</button><a class="btn ghost" href="${esc(appUrl)}" target="_blank" rel="noopener">Open Safety Tracker</a><button class="btn ghost" data-close type="button">Cancel</button></div>`);
-    document.getElementById('safetyContinueFinal').onclick=async()=>{await recordSafetyBridgeEvent(item.id,'FINAL_WARNING_SHOWN',safetySnapshot(result));S.pendingSafetyGrace={itemId:item.id,stateKey:result.state_key,snapshot:safetySnapshot(result)};closeModal();openStockAction(item,'USE');};
+    document.getElementById('safetyContinueFinal').onclick=async()=>{await recordSafetyBridgeEvent(item.id,'FINAL_WARNING_SHOWN',safetySnapshot(result));S.pendingSafetyGrace={itemId:item.id,stateKey:result.state_key,snapshot:safetySnapshot(result)};openStockAction(item,'USE',positionId);};
   }
-  async function requestStockAction(item,type){
-    if(type!=='USE'||!safetyBridgeEnabled()||!safetyLinksForItem(item.id).length)return openStockAction(item,type);
+  async function requestStockAction(item,type,positionId=null){
+    if(type!=='USE'||!safetyBridgeEnabled()||!safetyLinksForItem(item.id).length)return openStockAction(item,type,positionId);
     try{
       const result=await checkSafetyBeforeUse(item);
       const state=result?.training_state||((result?.ok)?'CURRENT':'BLOCKED');
       if(state==='CURRENT'){
         try{await sb.rpc('reset_safety_bridge_final_warning_v852',{p_item_id:item.id});}catch(_){ }
-        return openStockAction(item,type);
+        return openStockAction(item,type,positionId);
       }
       if(state==='DUE_SOON'){
         try{await sb.rpc('reset_safety_bridge_final_warning_v852',{p_item_id:item.id});}catch(_){ }
-        return showSafetyDueSoonWarning(item,result);
+        return showSafetyDueSoonWarning(item,result,positionId);
       }
       if(state==='DUE_OR_OVERDUE'){
         const gate=await safetyGraceState(item,result);
-        if(gate==='FINAL_WARNING')return showSafetyFinalWarning(item,result);
+        if(gate==='FINAL_WARNING')return showSafetyFinalWarning(item,result,positionId);
         await recordSafetyBridgeEvent(item.id,'TRAINING_BLOCKED',safetySnapshot(result));
-        return showSafetyBlockedGate(item,result);
+        return showSafetyBlockedGate(item,result,positionId);
       }
       await recordSafetyBridgeEvent(item.id,'TRAINING_BLOCKED',safetySnapshot(result));
-      return showSafetyBlockedGate(item,result);
+      return showSafetyBlockedGate(item,result,positionId);
     }catch(e){
       await recordSafetyBridgeEvent(item.id,'CHECK_ERROR',{message:parseError(e)});
       showModal(`<header><h2>Safety check unavailable</h2><button class="close" data-close>×</button></header><div class="notice error"><strong>No stock has been removed.</strong> ${esc(parseError(e))}</div><p class="muted">Try again when the Safety Tracker connection is available. An Admin can disable Safety Bridge from Admin → Safety Bridge if necessary.</p><div class="actions"><button class="btn ghost" data-close>Close</button></div>`);
@@ -3988,6 +4033,7 @@ Keep this file somewhere secure.
 
   async function openItem(id) {
     const i=byId(S.items,id); if(!i) return;
+    if(history.state?.inventoryTracker&&!history.state.modal)history.replaceState(navState({modal:false}),'',location.href);
     S.selectedItemId=id;
     touchRecentItem(id).catch(()=>{});
     const photoUrl=await signedUrl('item-photos',i.primary_photo_path,3600);
@@ -4004,7 +4050,7 @@ Keep this file somewhere secure.
         <div id="itemAdditionalIdPhotos" class="item-additional-photos"><div class="muted">Checking saved identification photos…</div></div>
         <div class="grid cards" style="margin-top:1rem"><div class="card"><div class="muted">Overall stock</div><div class="stat">${qty(total)}</div></div><div class="card"><div class="muted">Requested</div><div class="stat">${qty(requestedQty)}</div></div><div class="card"><div class="muted">On order</div><div class="stat">${qty(onOrder)}</div></div><div class="card"><div class="muted">Reorder level</div><div class="stat">${qty(i.reorder_level)}</div></div></div>
         <h3>Totals by location</h3>${locationTotals.size?[...locationTotals.entries()].map(([name,q])=>`<div class="location-chip"><strong>${esc(name)}</strong> · ${qty(q)}</div>`).join(''):'<span class="muted">No stock assigned.</span>'}
-        <h3>Exact stock positions</h3>${pos.length?pos.map(b=>{const l=byId(S.locations,b.location_id);return `<div class="location-chip"><strong>${esc(l?.location_name||'Unknown')}</strong> → ${esc(effectiveBinCode(l)?`Bin Ref ${effectiveBinCode(l)}`:'No bin ref')} · ${qty(b.quantity)}</div>`;}).join(''):'<div class="notice">No stock location currently has a positive quantity.</div>'}
+        <h3>Exact stock positions</h3>${pos.length?pos.map(b=>{const l=byId(S.locations,b.location_id);return `<div class="location-chip"><strong>${esc(l?.location_name||'Unknown')}</strong> → ${esc(effectiveBinCode(l)?`Bin Ref ${effectiveBinCode(l)}`:'No bin ref')} · ${qty(b.quantity)}${i.active&&l?.active?`<div class="actions position-actions">${['USE','MOVE','ADJUST'].map(type=>`<button class="btn ghost small" data-stock-action="${type}" data-position-id="${esc(l.id)}">${{USE:'Use here',MOVE:'Move from here',ADJUST:'Adjust here'}[type]}</button>`).join('')}</div>`:''}</div>`;}).join(''):'<div class="notice">No stock location currently has a positive quantity.</div>'}
       </div><div>
         <div class="card"><div><strong>QR value</strong><br>${esc(i.qr_value)}</div><div><strong>Category</strong><br>${esc(i.category||'—')}</div>${itemCategoryReview?`<div class="category-suggestion item-detail-suggestion"><div><strong>Suggested category: ${esc(itemCategoryReview.suggestion.category)}</strong><span>${esc(itemCategoryReview.suggestion.confidence)} confidence · ${itemCategoryReview.suggestion.percent}%${itemCategoryReview.suggestion.evidence.length?` · ${esc(itemCategoryReview.suggestion.evidence[0])}`:''}</span></div><button class="btn small" id="approveItemCategorySuggestion" type="button">Approve suggestion</button></div>`:''}<div><strong>Default storage</strong><br>${esc(itemDefaultLabel(i))}</div><div><strong>Unit cost</strong><br>${money(i.unit_cost)}</div>${requestedQty>0?`<div style="margin-top:.7rem"><span class="badge warn">REQUESTED ${qty(requestedQty)}</span></div>`:''}${onOrder>0?`<div style="margin-top:.7rem"><span class="badge order">ON ORDER ${qty(onOrder)}</span></div>`:''}</div>
         ${i.active?`<div class="actions quick-actions"><button class="btn good" data-stock-action="ADD">+ Add stock</button><button class="btn warn" data-stock-action="USE">− Use stock</button><button class="btn secondary" data-stock-action="ADJUST">Adjust count</button><button class="btn ghost" data-stock-action="MOVE">Move stock</button></div>`:'<div class="notice">This item is archived. Restore it before recording new stock actions.</div>'}
@@ -4015,7 +4061,7 @@ Keep this file somewhere secure.
         ${itemOrders.length?`<div style="margin-top:.7rem"><strong>Deliveries awaiting receipt</strong>${itemOrders.map(o=>`<div class="order-inline"><div class="muted">${qty(orderRemaining(o))} from ${esc(o.supplier_name||'Supplier not set')}${o.expected_date?` · expected ${esc(fmtShortDate(o.expected_date))}`:''}</div><button class="btn good small" data-item-receive-order="${o.id}" type="button">Receive delivery</button></div>`).join('')}</div>`:''}
       </div>
       <div class="card" style="margin-top:1rem"><h3>Recent item history</h3>${transactionTable(recent)}</div>`);
-    document.querySelectorAll('[data-stock-action]').forEach(b=>b.onclick=()=>requestStockAction(i,b.dataset.stockAction));
+    document.querySelectorAll('[data-stock-action]').forEach(b=>b.onclick=()=>requestStockAction(i,b.dataset.stockAction,b.dataset.positionId||null));
     document.getElementById('printQrBtn').onclick=()=>printQr(i);
     document.getElementById('favouriteBtn').onclick=()=>toggleFavourite(i.id);
     const approveItemCategorySuggestion=document.getElementById('approveItemCategorySuggestion');
@@ -4248,7 +4294,7 @@ Keep this file somewhere secure.
     return {allocations,remaining};
   }
 
-  function stockActionForm(item,type) {
+  function stockActionForm(item,type,positionId=null) {
     const pos=itemPositions(item.id);
     const positiveIds=new Set(pos.map(b=>b.location_id));
     const sourceRows=activeLocations().filter(l=>positiveIds.has(l.id));
@@ -4260,7 +4306,7 @@ Keep this file somewhere secure.
     const adjustPair=`<label>Location</label><select id="fromLocationName" required>${locationNameOptions(allRows)}</select><label>Bin Ref (optional)</label><input id="fromBinRef" list="fromBinList" placeholder="Type bin ref, e.g. B12"><datalist id="fromBinList"></datalist>`;
     return `<header><div><h2>${title}</h2><div class="muted">${esc(item.name)}</div></div><button class="close" data-close>×</button></header><form id="stockActionForm" data-type="${type}" data-item-id="${esc(item.id)}">
       ${type==='ADD'?`${destinationPair}<label>Quantity added</label><input id="actionQty" type="number" inputmode="decimal" min="0.01" step="0.01" required>`:''}
-      ${type==='USE'?`${useSourcePair}<label>Quantity used / removed</label><input id="actionQty" type="number" inputmode="decimal" min="0.01" step="0.01" required>`:''}
+      ${type==='USE'?`${positionId?sourcePair:useSourcePair}<label>Quantity used / removed</label><input id="actionQty" type="number" inputmode="decimal" min="0.01" step="0.01" required>`:''}
       ${type==='MOVE'?`<h3>Move from</h3>${sourcePair}<h3>Move to</h3>${destinationPair}<label class="ack-check"><input id="moveAllCheck" type="checkbox"> Move all stock from this bin</label><label>Quantity moved</label><input id="actionQty" type="number" inputmode="decimal" min="0.01" step="0.01" required><div id="movePreview" class="muted"></div>`:''}
       ${type==='ADJUST'?`${adjustPair}<label>Correct quantity at this location / bin ref</label><input id="newQty" type="number" inputmode="decimal" min="0" step="0.01" required><label>Reason</label><select id="reason" required><option value="Stock count correction">Stock count correction</option><option value="Damaged">Damaged</option><option value="Lost">Lost</option><option value="Found">Found</option><option value="Data correction">Data correction</option><option value="Other">Other</option></select>`:''}
       ${type!=='ADJUST'?`<label>Reason / reference (optional)</label><input id="reason" placeholder="Delivery, job, damaged, etc.">`:''}
@@ -4269,15 +4315,15 @@ Keep this file somewhere secure.
       <div class="actions"><button class="btn" id="confirmStockActionBtn" type="submit">Confirm ${title.toLowerCase()}</button></div></form>`;
   }
 
-  function openStockAction(item,type) {
+  function openStockAction(item,type,positionId=null) {
     if((type==='USE'||type==='MOVE')&&!itemPositions(item.id).length){setNotice('There is no positive stock to remove or move.','error');closeModal();render();return;}
     if(!locationNames().length){setNotice('Add a location before recording stock.','error');closeModal();render();return;}
-    showModal(stockActionForm(item,type));
+    showModal(stockActionForm(item,type,positionId));
     const pos=itemPositions(item.id);
     const positiveIds=new Set(pos.map(b=>b.location_id));
     const sourceRows=activeLocations().filter(l=>positiveIds.has(l.id));
     if(type==='MOVE'){
-      const defaultSource=sourceRows.find(l=>l.id===item.default_location_id);
+      const defaultSource=sourceRows.find(l=>l.id===(positionId||item.default_location_id));
       const sourceSelect=document.getElementById('fromLocationName');
       if(defaultSource) sourceSelect.value=defaultSource.location_name;
       bindBinRefSuggestions('fromLocationName','fromBinRef','fromBinList',sourceRows,item.id,true,defaultSource);
@@ -4286,20 +4332,29 @@ Keep this file somewhere secure.
       bindBinRefSuggestions('toLocationName','toBinRef','toBinList',activeLocations(),null,false,itemDefaultPosition(item));
       applyItemDefaultDestination(item,'toLocationName','toBinRef');
     }
+    if(type==='MOVE'){
+      const from=document.getElementById('fromLocationName'),fromBin=document.getElementById('fromBinRef'),to=document.getElementById('toLocationName'),toBin=document.getElementById('toBinRef');
+      if(from.value===to.value&&normalizeBin(fromBin.value).toLowerCase()===normalizeBin(toBin.value).toLowerCase()){
+        const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Choose a different destination';to.prepend(placeholder);to.value='';to.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+    }
     if(type==='ADJUST'){
       bindBinRefSuggestions('fromLocationName','fromBinRef','fromBinList',activeLocations(),item.id,false,itemDefaultPosition(item));
       applyItemDefaultDestination(item,'fromLocationName','fromBinRef');
+      if(positionId)applyItemDefaultDestination({default_location_id:positionId},'fromLocationName','fromBinRef');
     }
     if(type==='USE'){
       const loc=document.getElementById('fromLocationName'), amount=document.getElementById('actionQty'), availableEl=document.getElementById('sourceAvailability');
-      const defaultSource=sourceRows.find(l=>l.id===item.default_location_id);
+      const defaultSource=sourceRows.find(l=>l.id===(positionId||item.default_location_id));
       if(defaultSource) loc.value=defaultSource.location_name;
+      const bin=document.getElementById('fromBinRef');
+      if(positionId)bindBinRefSuggestions('fromLocationName','fromBinRef','fromBinList',sourceRows,item.id,true,defaultSource);
       const update=()=>{
-        const available=sourceAvailableAtLocation(item.id,loc.value);
-        if(availableEl) availableEl.innerHTML=`<strong>Available here: ${qty(available)}</strong><div class="muted" style="margin-top:.25rem">Bin selection is automatic when stock is used.</div>`;
+        const available=positionId?sourceAvailable(item.id,loc.value,bin.value):sourceAvailableAtLocation(item.id,loc.value);
+        if(availableEl) availableEl.innerHTML=`<strong>Available here: ${qty(available)}</strong><div class="muted" style="margin-top:.25rem">${positionId?'Stock will be removed from this exact bin.':'Bin selection is automatic when stock is used.'}</div>`;
         if(amount) amount.max=available>0?String(available):'';
       };
-      loc.addEventListener('change',update); amount?.addEventListener('input',update); setTimeout(update,0);
+      loc.addEventListener('change',update); bin?.addEventListener('input',update); amount?.addEventListener('input',update); setTimeout(update,0);
     }
     if(type==='MOVE'){
       const loc=document.getElementById('fromLocationName'), bin=document.getElementById('fromBinRef'), amount=document.getElementById('actionQty');
@@ -4331,6 +4386,7 @@ Keep this file somewhere secure.
     };
     form.onsubmit=async e=>{
       e.preventDefault();
+      if(submitBtn.disabled)return;
       if(formMessage){formMessage.hidden=true;formMessage.textContent='';}
       setBusy(true);
       let op=null;
@@ -4338,7 +4394,8 @@ Keep this file somewhere secure.
         let fromName=null,fromRef='',toName=null,toRef='';
         if(type==='USE'){
           fromName=document.getElementById('fromLocationName').value;
-          const available=sourceAvailableAtLocation(item.id,fromName);
+          if(positionId)fromRef=document.getElementById('fromBinRef').value;
+          const available=positionId?sourceAvailable(item.id,fromName,fromRef):sourceAvailableAtLocation(item.id,fromName);
           const requested=num(document.getElementById('actionQty')?.value);
           if(requested<=0){showFormMessage('Enter a quantity greater than zero.');return;}
           if(requested>available){showFormMessage(`Only ${qty(available)} is available at that location.`);return;}
@@ -4363,6 +4420,7 @@ Keep this file somewhere secure.
           fromName=document.getElementById('fromLocationName').value;
           fromRef=document.getElementById('fromBinRef').value;
         }
+        if((type==='MOVE'||type==='ADD')&&!toName){showFormMessage('Choose a destination location.');return;}
         if(type==='MOVE'&&fromName===toName&&normalizeBin(fromRef).toLowerCase()===normalizeBin(toRef).toLowerCase()){
           showFormMessage('Choose a different destination Location / Bin Ref.');return;
         }
@@ -4374,7 +4432,7 @@ Keep this file somewhere secure.
 
         const reason=document.getElementById('reason')?.value||null;
         const notes=document.getElementById('notes')?.value||null;
-        op={id:makeClientId(),user_id:S.profile.id,item_id:item.id,type,quantity,from_location_name:fromName,from_bin_ref:normalizeBin(fromRef),to_location_name:toName,to_bin_ref:normalizeBin(toRef),new_quantity:newQuantity,reason,notes,created_at:new Date().toISOString(),auto_source_location:type==='USE'};
+        op={id:makeClientId(),user_id:S.profile.id,item_id:item.id,type,quantity,from_location_name:fromName,from_bin_ref:normalizeBin(fromRef),to_location_name:toName,to_bin_ref:normalizeBin(toRef),new_quantity:newQuantity,reason,notes,created_at:new Date().toISOString(),auto_source_location:type==='USE'&&!positionId};
 
         if(S.offline||!navigator.onLine){
           queueStockOperation(op);
@@ -4390,7 +4448,7 @@ Keep this file somewhere secure.
             const grace=S.pendingSafetyGrace;S.pendingSafetyGrace=null;
             try{await consumeSafetyFinalWarning(item.id,grace.stateKey,grace.snapshot,quantity);}catch(e){console.warn('Could not record final Safety Bridge warning use',e);}
           }
-          await loadData();
+          try{await loadData();}catch(err){closeModal();setNotice('Stock action recorded. Refresh the inventory before making another change.','error');render();return;}
           closeModal();
           setNotice(`${item.name}: ${type.toLowerCase()} recorded.`);
           render();
@@ -4566,7 +4624,14 @@ Keep this file somewhere secure.
       let codeTouched=false,qrTouched=false;
       code.oninput=()=>{codeTouched=true;if(!qrTouched)qr.value=code.value};qr.oninput=()=>qrTouched=true;name.oninput=()=>{if(!codeTouched){code.value=name.value;if(!qrTouched)qr.value=name.value;}};
       const openingLocation=document.getElementById('openingLocationName');
-      if(openingLocation) bindBinRefSuggestions('openingLocationName','openingBinRef','openingBinList',activeLocations());
+      if(openingLocation){
+        bindBinRefSuggestions('openingLocationName','openingBinRef','openingBinList',activeLocations());
+        const openingBin=document.getElementById('openingBinRef');let manualOpening=false,syncing=false;
+        const override=()=>{if(!syncing)manualOpening=true;};
+        openingLocation.addEventListener('change',override);openingBin.addEventListener('input',override);
+        const syncOpening=()=>{if(manualOpening)return;syncing=true;openingLocation.value=defaultLocation.value;openingLocation.dispatchEvent(new Event('change',{bubbles:true}));openingBin.value=defaultBin.value;const preset=document.getElementById('openingBinRefPreset');if(preset&&!preset.hidden){preset.value=openingBin.value;openingBin.hidden=true;}openingBin.dispatchEvent(new Event('change',{bubbles:true}));syncing=false;};
+        defaultLocation.addEventListener('change',syncOpening);defaultBin.addEventListener('input',syncOpening);defaultBin.addEventListener('change',syncOpening);
+      }
     }
     const refreshCategorySuggestion=()=>{
       const box=document.getElementById('categorySuggestionBox');if(!box)return;
@@ -4587,8 +4652,15 @@ Keep this file somewhere secure.
     code.addEventListener('input',refreshCategorySuggestion);
     category.addEventListener('change',refreshCategorySuggestion);
     setTimeout(refreshCategorySuggestion,0);
-    document.getElementById('itemForm').onsubmit=async e=>{
+    const itemForm=document.getElementById('itemForm'),itemSubmit=itemForm.querySelector('button[type=submit]');
+    let itemSaving=false,itemSaved=false;
+    itemForm.onsubmit=async e=>{
       e.preventDefault();
+      if(itemSaving||itemSaved)return;
+      const opening=existing?0:num(document.getElementById('openingQty').value),locationName=existing?'':document.getElementById('openingLocationName').value,binRef=existing?'':document.getElementById('openingBinRef').value;
+      if(opening>0&&!locationName){setNotice('Choose a location for opening stock.','error');return;}
+      itemSaving=true;if(itemSubmit)itemSubmit.disabled=true;
+      try{
       let defaultLocationId=null;
       try{
         const defaultName=defaultLocation?.value||'';
@@ -4601,16 +4673,18 @@ Keep this file somewhere secure.
       }
       const row={name:name.value.trim(),item_code:code.value.trim(),qr_value:(qr.value.trim()||code.value.trim()),category:category.value||null,reorder_level:num(document.getElementById('newReorder').value),unit_cost:document.getElementById('newCost').value===''?null:num(document.getElementById('newCost').value),default_location_id:defaultLocationId};
       let itemId=existing?.id;
-      if(existing){const {error}=await sb.from('items').update(row).eq('id',existing.id);if(error){setNotice(parseError(error),'error');closeModal();render();return;}}
-      else {row.created_by=S.profile.id;const {data,error}=await sb.from('items').insert(row).select('id').single();if(error){setNotice(parseError(error),'error');closeModal();render();return;}itemId=data.id;}
+      if(existing){const {error}=await sb.from('items').update(row).eq('id',existing.id);if(error){setNotice(parseError(error),'error');return;}}
+      else {row.created_by=S.profile.id;const {data,error}=await sb.from('items').insert(row).select('id').single();if(error){setNotice(parseError(error),'error');return;}itemId=data.id;}
+      itemSaved=true;
       const photo=editedPhoto;
       if(photo){try{await uploadItemPhoto(itemId,photo);}catch(err){setNotice(`Item saved, but photo upload failed: ${parseError(err)}`,'error');}}
       if(!existing){
-        const opening=num(document.getElementById('openingQty').value),locationName=document.getElementById('openingLocationName').value,binRef=document.getElementById('openingBinRef').value;
         if(opening>0&&!locationName){setNotice('Item created, but opening stock was not added because no location was selected.','error');}
         else if(opening>0){try{const loc=await ensurePosition(locationName,binRef);const {error}=await sb.rpc('apply_stock_transaction',{p_item_id:itemId,p_type:'ADD',p_quantity:opening,p_from_location_id:null,p_to_location_id:loc,p_new_quantity:null,p_reason:'Opening stock',p_reference:null,p_notes:null});if(error)throw error;}catch(err){setNotice(`Item created, but opening stock failed: ${parseError(err)}`,'error');}}
       }
       await loadData();closeModal();if(!S.notice||S.notice.type!=='error')setNotice(existing?'Item updated.':'New item created.');render();
+      }catch(err){setNotice(itemSaved?'Item saved, but refresh failed. Refresh before editing again.':parseError(err),'error');}
+      finally{itemSaving=false;if(!itemSaved&&itemSubmit)itemSubmit.disabled=false;}
     };
   }
 
@@ -4764,11 +4838,25 @@ Keep this file somewhere secure.
     const box=document.getElementById('qrBox');if(window.QRCode)new QRCode(box,{text:item.qr_value,width:220,height:220,correctLevel:QRCode.CorrectLevel.M});document.getElementById('doPrint').onclick=()=>window.print();
   }
 
+  let modalParent=null;
   function showModal(html) {
     const old=document.getElementById('modalBackdrop');
     const replacing=!!old;
+    const parentItem=old?.querySelector('[data-item-detail-id]')?.dataset.itemDetailId;
+    const nextIsItem=html.includes('data-item-detail-id=');
+    if(parentItem&&!nextIsItem&&!modalParent)modalParent=()=>openItem(parentItem);
+    else if(old?.querySelector('[data-delivery-list]')&&!html.includes('data-delivery-list'))modalParent=()=>openUserDeliveries();
+    if(nextIsItem&&!old?.querySelector('[data-delivery-list]'))modalParent=null;
     if(old) old.remove();
-    const div=document.createElement('div');div.id='modalBackdrop';div.className='modal-backdrop';div.innerHTML=`<div class="modal">${html}</div>`;document.body.appendChild(div);div.onclick=e=>{if(e.target===div||e.target.closest('[data-close]'))closeModal();};
+    const div=document.createElement('div');div.id='modalBackdrop';div.className='modal-backdrop';div.innerHTML=`<div class="modal">${html}</div>`;document.body.appendChild(div);div.onclick=e=>{
+      if(e.target.closest('[data-modal-parent]')){
+        const back=modalParent;modalParent=null;
+        if(S.safetyGate){const gate=S.safetyGate;S.safetyGate=null;recordSafetyBridgeEvent(gate.itemId,'USE_CANCELLED',gate.snapshot).catch(()=>{});}
+        S.pendingSafetyGrace=null;
+        if(back)back();else closeModal();
+      }else if(e.target===div||e.target.closest('[data-close]'))closeModal();
+    };
+    if(modalParent){const header=div.querySelector('.modal > header');if(header){const back=document.createElement('button');back.type='button';back.className='btn ghost small';back.dataset.modalParent='true';back.textContent='← Back';header.prepend(back);}}
     if(!replacing) pushModalHistory();
   }
   function closeModal(fromPopstate=false){
@@ -4777,6 +4865,7 @@ Keep this file somewhere secure.
     if(S.safetyGate){const gate=S.safetyGate;S.safetyGate=null;recordSafetyBridgeEvent(gate.itemId,'USE_CANCELLED',gate.snapshot).catch(()=>{});}
     if(S.pendingSafetyGrace && modal.querySelector?.('#stockActionForm[data-type="USE"]')) S.pendingSafetyGrace=null;
     modal.remove();
+    modalParent=null;
     S.selectedItemId=null;
     if(!fromPopstate && history.state?.inventoryTracker && history.state.modal){
       suppressNextPopstate=true;
@@ -4809,6 +4898,8 @@ Keep this file somewhere secure.
         return;
       }
       S.page=state.page||'dashboard';
+      if(state.itemFilters)Object.assign(S,state.itemFilters);
+      if(state.orderTab)S.orderTab=state.orderTab;
       S.selectedItemId=null;
       render();
       return;
