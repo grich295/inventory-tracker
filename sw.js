@@ -1,4 +1,4 @@
-const CACHE='inventory-tracker-v8-7-29-pressure';
+const CACHE='inventory-tracker-v8-7-29-edge-budget';
 const CORE=[
   './',
   './index.html',

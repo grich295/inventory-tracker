@@ -140,3 +140,6 @@ Help → Phone alerts includes a master device on/off control, individual catego
 
 ### Supabase request pressure (v8.7.29 candidate)
 The existing Security & System Health dialog shows tab-local API attempts, transient failures, and optional preference refresh deferrals. This is not a project usage or billing meter. Preference-only realtime bursts may be coalesced from 350 ms up to 1.4 s; stock and permission events retain their ordinary schedule. The period returns automatically as five-minute pressure clears. No monitoring RPCs or persisted user identifiers are introduced. True organisation billing usage needs a separate server-side management credential; it is not connected.
+
+### Edge Function budget guard
+Shared budget reference below 300k / amber 300k / red 400k / limit 500k. Count only browser Edge attempts excluding OPTIONS, store one aggregate month/count per origin in IndexedDB, share across same-origin tabs. Scope is local (not true organisation usage). Optional preference batching uses the stricter local pressure/budget band. No new Supabase queries; stock and permission events unchanged.
