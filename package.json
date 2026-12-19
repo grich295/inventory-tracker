@@ -12,6 +12,7 @@
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "scripts": {
+    "test:query-efficiency": "node tests/query-efficiency-v8729.test.cjs",
     "test:security-health": "node tests/security-health-evidence.test.mjs && node tests/security-health-delivery-status.test.mjs && node tests/security-alert-opt-in.test.mjs && node tests/security-sender-entrypoint.test.mjs && node tests/security-sender-runtime.test.mjs"
   }
 }

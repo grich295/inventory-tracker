@@ -1,3 +1,7 @@
+## 19 December 2026 · v8.7.29 candidate · Supabase query efficiency
+
+Coalesce initial sign-in and repeat same-account auth events; after the existing stocktake scheduling RPC, reload only its three tables. Route realtime events to known dependent collections; profile/access changes remain full reads. Queue changes during scanning or modal entry, serialize refreshes, reject cross-account responses and reconnect even when there are no pending offline actions. Read-only paint-size and variant display reuses the loaded account data; save and verification paths retain server reads. No changes to notification timing, stock writes, audit history, permissions or Safety Bridge records. Targeted synthetic and existing security checks are required; live query savings and device acceptance remain unmeasured.
+
 ## 12 December 2026 · v8.7.24 candidate · Security and System Health
 
 Administrator-only core security check history and explicitly opted-in phone alerts. Shared database backend is deployed and verified; 45 isolated PostgreSQL checks passed. Native regression CI #16 passed including the actual sender-entrypoint mock runtime. Existing Inventory notification sender v10 matches the tested files and retains the existing hourly schedule and stock notifications. No new subscription, device polling or automatic phone enrolment. Provider acceptance is not proof of phone receipt; signed-in app and handset verification remain open. Shared database migrations are maintained in the Energy repository.
