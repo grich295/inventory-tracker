@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const src=fs.readFileSync('app.js','utf8');
+const src=fs.readFileSync(require('node:path').join(__dirname,'..','app.js'),'utf8');
 const code=src.slice(src.indexOf('  const INVENTORY_TABLE_READS='),src.indexOf('  function render() {'));
 const calls=[],timers=[];let delayed=null,rendered=0,authHandler,subHandler;
 const S={session:null,profile:null,profiles:[],stocktakeDrafts:new Map(),offline:false,page:'dashboard'};
