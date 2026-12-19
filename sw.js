@@ -1,10 +1,11 @@
-const CACHE='inventory-tracker-v8-7-28';
+const CACHE='inventory-tracker-v8-7-29-edge-budget';
 const CORE=[
   './',
   './index.html',
   './app.js',
   './photo-match.js',
   './app-loader.js',
+  './tracker-supabase-efficiency.js',
   './safe-boot.js',
   './master-login.js',
   './styles.css',

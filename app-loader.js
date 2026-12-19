@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const VERSION='8.7.28';
+  const VERSION='8.7.29';
   window.INVENTORY_BUILD_VERSION=VERSION;
   const PAINT_SIZE_OPTIONS=[0.25,0.5,0.75,1,2.5,5,7.5,10,12,15,20];
   let paintClient=null;
@@ -16,7 +16,7 @@
   function loadBase(){
     return new Promise((resolve,reject)=>{
       const s=document.createElement('script');
-      s.src='app.js?v=8728';
+      s.src='app.js?v=8729-edge-budget';
       s.onload=resolve;
       s.onerror=()=>reject(new Error('Could not load Inventory Tracker base app.'));
       document.head.appendChild(s);
@@ -28,6 +28,7 @@
     const cfg=window.APP_CONFIG||{};
     if(!window.supabase||!cfg.supabaseUrl||!cfg.anonKey)return null;
     paintClient=window.supabase.createClient(cfg.supabaseUrl,cfg.anonKey,{
+      global:globalThis.TrackerSupabaseEfficiency?{fetch:globalThis.TrackerSupabaseEfficiency.wrap(fetch.bind(globalThis))}:{},
       auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}
     });
     return paintClient;
@@ -88,7 +89,8 @@
     const {data,error}=await sb.from('items').select('id,parent_item_id,variant_label,item_code,qr_value,name,category,container_size_litres,unit_cost,reorder_level,default_location_id,primary_photo_path,is_chemical,risk_rating,acknowledgement_required,active,created_by').eq('item_code',code).maybeSingle();
     if(error){console.warn('Paint metadata lookup failed',error);return null}return data||null;
   }
-  async function itemById(id){
+  async function itemById(id,{cached=false}={}){
+    if(cached){const rows=window.InventoryReadModelV8729?.items();if(rows)return rows.find(x=>String(x.id)===String(id))||null;}
     const sb=getClient();if(!sb||!id)return null;
     const {data,error}=await sb.from('items').select('id,parent_item_id,variant_label,item_code,qr_value,name,category,container_size_litres,unit_cost,reorder_level,default_location_id,primary_photo_path,is_chemical,risk_rating,acknowledgement_required,active,created_by').eq('id',id).maybeSingle();
     if(error){console.warn('Paint metadata lookup failed',error);return null}return data||null;
@@ -229,7 +231,7 @@
 
   async function enhanceStockActionForm(form){
     if(!form||form.dataset.paintStock858)return;form.dataset.paintStock858='pending';
-    const item=await itemById(form.dataset.itemId);
+    const item=await itemById(form.dataset.itemId,{cached:true});
     if(!form.isConnected)return;
     if(!item){form.dataset.paintStock858='none';addStepper(form,document.getElementById('actionQty'),false);return;}
     const paint=isPaintCategory(item.category)&&Number(item.container_size_litres)>0;
@@ -255,7 +257,7 @@
     const id=modal.querySelector('[data-item-detail-id]')?.dataset.itemDetailId;
     if(!id||modal.dataset.paintDetail858)return;
     modal.dataset.paintDetail858='pending';
-    const item=await itemById(id);if(!modal.isConnected)return;
+    const item=await itemById(id,{cached:true});if(!modal.isConnected)return;
     if(!item){modal.dataset.paintDetail858='none';return}
     
     if(!(isPaintCategory(item.category)&&Number(item.container_size_litres)>0)){modal.dataset.paintDetail858='no';return}
@@ -277,15 +279,19 @@
   // --- v8.5.9 true item variants --------------------------------------------
   let variantItemsCache859=[];
   let variantItemsCacheAt859=0;
-  let variantItemsPromise859=null;
+  let variantItemsPromise859=null,variantCacheOwner859=null;
 
   async function variantItems859(force=false){
+    if(!force){const coreRows=window.InventoryReadModelV8729?.items();if(coreRows)return coreRows;}
+    const owner=window.InventoryReadModelV8729?.owner()||null;
+    if(variantCacheOwner859!==owner){variantCacheOwner859=owner;variantItemsCache859=[];variantItemsCacheAt859=0;variantItemsPromise859=null;}
     const now=Date.now();
     if(!force&&variantItemsCache859.length&&now-variantItemsCacheAt859<5000)return variantItemsCache859;
     if(!force&&variantItemsPromise859)return variantItemsPromise859;
     const sb=getClient();if(!sb)return [];
     const run=(async()=>{
       const {data,error}=await sb.from('items').select('id,parent_item_id,variant_label,item_code,qr_value,name,category,container_size_litres,unit_cost,reorder_level,default_location_id,primary_photo_path,is_chemical,risk_rating,acknowledgement_required,active,created_by').order('name');
+      if(owner!==(window.InventoryReadModelV8729?.owner()||null))return [];
       if(error){console.warn('Variant item lookup failed',error);return variantItemsCache859}
       variantItemsCache859=data||[];variantItemsCacheAt859=Date.now();return variantItemsCache859;
     })();
@@ -326,8 +332,10 @@
     const update=()=>wrap.hidden=sel.value!=='CUSTOM';sel.addEventListener('change',update);update();
   }
   async function variantBalances859(ids){
-    const sb=getClient();if(!sb||!ids.length)return new Map();
-    const {data,error}=await sb.from('stock_balances').select('item_id,quantity').in('item_id',ids);
+    if(!ids.length)return new Map();
+    const cached=window.InventoryReadModelV8729?.balances(ids);
+    const sb=getClient();if(!cached&&!sb)return new Map();
+    const {data,error}=cached?{data:cached,error:null}:await sb.from('stock_balances').select('item_id,quantity').in('item_id',ids);
     if(error){console.warn('Variant balance lookup failed',error);return new Map()}
     const m=new Map();for(const r of data||[])m.set(r.item_id,(m.get(r.item_id)||0)+Number(r.quantity||0));return m;
   }

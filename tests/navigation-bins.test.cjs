@@ -33,7 +33,7 @@ setup('C');bind('b0');assert.equal(nodes.bin.value,'C1');
 run("navigatePage('items')");assert.equal(S.search,'');assert.equal(S.categoryFilter,'');assert.equal(S.locationFilter,'');assert.equal(S.showArchived,false);assert.equal(pushes,1);
 run("navigatePage('items')");assert.equal(pushes,1);S.locationFilter='B';run("navigatePage('items',{keepItemFilters:true})");assert.equal(S.locationFilter,'B');
 nodes.modalBackdrop={};ctx.history.state={modal:true};run("navigatePage('orders')");assert.equal(replaces,1);assert.equal(S.page,'orders');
-assert.match(loader,/dispatchEvent\(new CustomEvent\('inventory:open-item'/);assert.match(loader,/await itemById\(form.dataset.itemId\)/);assert.match(src,/data-item-id="\$\{esc\(item.id\)\}"/);
+assert.match(loader,/dispatchEvent\(new CustomEvent\('inventory:open-item'/);assert.match(loader,/await itemById\(form.dataset.itemId,\{cached:true\}\)/);assert.match(src,/data-item-id="\$\{esc\(item.id\)\}"/);
 assert.match(src,/applyItemDefaultDestination\(item,'receiveLocation','receiveBin'\)/);
 assert.match(src,/applyItemDefaultDestination\(item,'fromLocationName','fromBinRef'\)/);
 assert.match(src,/defaultLocationId=existing.default_location_id/);
@@ -110,3 +110,4 @@ assert.notEqual(run('photoSearchResultLabel(photoResults,1).level'),'high');
 assert.match(src,/itemRowHtml\(path\?\{\.\.\.item,primary_photo_path:path\}:item\)/);
 assert.match(src,/paths:item.primary_photo_path\?\[item.primary_photo_path\]:\[\]/);
 console.log('PASS: photo rotation, lighting, scale, installed fitting, flat-photo rejection, QR ambiguity, confidence and reference fallback.');
+

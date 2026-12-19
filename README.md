@@ -1,3 +1,7 @@
+## 19 December 2026 · v8.7.29 candidate · Supabase query efficiency
+
+Coalesce initial sign-in and repeat same-account auth events; after the existing stocktake scheduling RPC, reload only its three tables. Route realtime events to known dependent collections; profile/access changes remain full reads. Queue changes during scanning or modal entry, serialize refreshes, reject cross-account responses and reconnect even when there are no pending offline actions. Read-only paint-size and variant display reuses the loaded account data; save and verification paths retain server reads. No changes to notification timing, stock writes, audit history, permissions or Safety Bridge records. Targeted synthetic and existing security checks are required; live query savings and device acceptance remain unmeasured.
+
 ## 12 December 2026 · v8.7.24 candidate · Security and System Health
 
 Administrator-only core security check history and explicitly opted-in phone alerts. Shared database backend is deployed and verified; 45 isolated PostgreSQL checks passed. Native regression CI #16 passed including the actual sender-entrypoint mock runtime. Existing Inventory notification sender v10 matches the tested files and retains the existing hourly schedule and stock notifications. No new subscription, device polling or automatic phone enrolment. Provider acceptance is not proof of phone receipt; signed-in app and handset verification remain open. Shared database migrations are maintained in the Energy repository.
@@ -133,3 +137,9 @@ Help → Phone alerts includes a master device on/off control, individual catego
 - Under individual items, **Extra identification photos** shows saved counts and thumbnails and has **Add extra photo**, deletion and clear-all controls.
 - A high-confidence automatic suggestion does not trigger an additional save, preserving the existing space limit; manually correcting a wrong suggestion bypasses that suppression.
 - Full ZIP backups that include uploaded files now cover the extra identification images, with counts and any failures listed in the manifest.
+
+### Supabase request pressure (v8.7.29 candidate)
+The existing Security & System Health dialog shows tab-local API attempts, transient failures, and optional preference refresh deferrals. This is not a project usage or billing meter. Preference-only realtime bursts may be coalesced from 350 ms up to 1.4 s; stock and permission events retain their ordinary schedule. The period returns automatically as five-minute pressure clears. No monitoring RPCs or persisted user identifiers are introduced. True organisation billing usage needs a separate server-side management credential; it is not connected.
+
+### Edge Function budget guard
+Shared budget reference below 300k / amber 300k / red 400k / limit 500k. Count only browser Edge attempts excluding OPTIONS, store one aggregate month/count per origin in IndexedDB, share across same-origin tabs. Scope is local (not true organisation usage). Optional preference batching uses the stricter local pressure/budget band. No new Supabase queries; stock and permission events unchanged.

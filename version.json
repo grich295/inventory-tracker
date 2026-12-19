@@ -1,6 +1,6 @@
 {
-  "version": "8.7.28",
-  "build_id": "v8728-inventory-photo-search",
+  "version": "8.7.29",
+  "build_id": "v8729-inventory-query-efficiency-edge-budget",
   "clean": true,
-  "notes": "Improve local photo search, fitting and location references, QR identification and camera/gallery workflow."
+  "notes": "Coalesce authentication refreshes, target realtime data reads, reuse loaded variant data and restore live updates after reconnect. Add local Supabase request pressure monitoring and preference batching."
 }
