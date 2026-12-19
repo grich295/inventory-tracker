@@ -1,6 +1,6 @@
 {
   "version": "8.7.29",
-  "build_id": "v8729-inventory-query-efficiency",
+  "build_id": "v8729-inventory-query-efficiency-pressure",
   "clean": true,
-  "notes": "Coalesce authentication refreshes, target realtime data reads, reuse loaded variant data and restore live updates after reconnect."
+  "notes": "Coalesce authentication refreshes, target realtime data reads, reuse loaded variant data and restore live updates after reconnect. Add local Supabase request pressure monitoring and preference batching."
 }

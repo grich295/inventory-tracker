@@ -16,6 +16,12 @@ const run=async ms=>{const tasks=timers.splice(0);for(const t of tasks){if(!t.ca
  await ctx.initialiseInventorySession(session,'SIGNED_IN');assert.equal(calls.length,0);
  await ctx.loadData({transactions:false,tables:['user_item_preferences']});assert.deepEqual(calls,['user_item_preferences']);
  calls.length=0;ctx.queueLiveRefresh('stock_balances');ctx.queueLiveRefresh('transactions');await run(350);assert.equal(calls.length,8);assert(calls.includes('transactions'));assert(!calls.includes('profiles'));assert(!calls.includes('safety_bridge_link_feedback'));
+ // Pressure may batch only the preference-only burst; a stock event restores
+ // the original immediate schedule and retains all pending tables.
+ ctx.TrackerSupabaseEfficiency={optionalInterval:()=>1400,noteDeferred:()=>{}};
+ calls.length=0;ctx.queueLiveRefresh('user_item_preferences');await run(350);assert.equal(calls.length,0);
+ ctx.queueLiveRefresh('stock_balances');await run(350);assert(calls.includes('stock_balances'));assert(calls.includes('user_item_preferences'));
+ delete ctx.TrackerSupabaseEfficiency;
  calls.length=0;ctx.queueLiveRefresh('profiles');await run(350);assert.equal(calls.length,16);
  calls.length=0;S.page='scan';ctx.queueLiveRefresh('user_item_preferences');await run(350);assert.equal(calls.length,0);S.page='dashboard';ctx.flushLiveRefreshSoon();await run(60);await run(350);assert.deepEqual(calls,['user_item_preferences']);
  let release;delayed=new Promise(r=>release=r);const stale=ctx.loadData({tables:['items'],transactions:false});await Promise.resolve();await Promise.resolve();authHandler('SIGNED_OUT',null);release();await stale;assert.equal(S.session,null);assert.equal(S.items.length,0);assert.equal(ctx.window.InventoryReadModelV8729.items(),null);

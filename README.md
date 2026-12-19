@@ -137,3 +137,6 @@ Help → Phone alerts includes a master device on/off control, individual catego
 - Under individual items, **Extra identification photos** shows saved counts and thumbnails and has **Add extra photo**, deletion and clear-all controls.
 - A high-confidence automatic suggestion does not trigger an additional save, preserving the existing space limit; manually correcting a wrong suggestion bypasses that suppression.
 - Full ZIP backups that include uploaded files now cover the extra identification images, with counts and any failures listed in the manifest.
+
+### Supabase request pressure (v8.7.29 candidate)
+The existing Security & System Health dialog shows tab-local API attempts, transient failures, and optional preference refresh deferrals. This is not a project usage or billing meter. Preference-only realtime bursts may be coalesced from 350 ms up to 1.4 s; stock and permission events retain their ordinary schedule. The period returns automatically as five-minute pressure clears. No monitoring RPCs or persisted user identifiers are introduced. True organisation billing usage needs a separate server-side management credential; it is not connected.

@@ -27,6 +27,7 @@
   }
 
   const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.anonKey, {
+    global: globalThis.TrackerSupabaseEfficiency?{fetch:globalThis.TrackerSupabaseEfficiency.wrap(fetch.bind(globalThis))}:{},
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
   });
 
@@ -812,6 +813,12 @@
     S.liveRefreshPending=true;
     clearTimeout(S.liveTimer);S.liveTimer=null;
     if(!S.session||S.offline||!navigator.onLine||liveBlocked()||liveBusy)return;
+    // Coalesce preference-only events under load. Any stock, role, or unknown
+    // event immediately restores the ordinary 350ms schedule.
+    const usage=globalThis.TrackerSupabaseEfficiency;
+    const preferenceOnly=pendingLiveTables.size===1&&pendingLiveTables.has('user_item_preferences');
+    const delay=preferenceOnly&&usage?usage.optionalInterval(350,1400):350;
+    if(delay>350)usage.noteDeferred();
     S.liveTimer=setTimeout(async()=>{
       S.liveTimer=null;
       if(!S.session||S.offline||!navigator.onLine||liveBlocked()||liveBusy)return;
@@ -833,7 +840,7 @@
         // New events received during a successful query are never discarded.
         if(succeeded&&S.liveRefreshPending&&uid===uidNow()&&epoch===readEpoch)flushLiveRefreshSoon();
       }
-    },350);
+    },delay);
   }
   function flushLiveRefreshSoon(){
     if(!S.liveRefreshPending||!S.session||S.offline||!navigator.onLine||liveBlocked()||liveBusy)return;

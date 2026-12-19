@@ -16,7 +16,7 @@
   function loadBase(){
     return new Promise((resolve,reject)=>{
       const s=document.createElement('script');
-      s.src='app.js?v=8729';
+      s.src='app.js?v=8729-pressure';
       s.onload=resolve;
       s.onerror=()=>reject(new Error('Could not load Inventory Tracker base app.'));
       document.head.appendChild(s);
@@ -28,6 +28,7 @@
     const cfg=window.APP_CONFIG||{};
     if(!window.supabase||!cfg.supabaseUrl||!cfg.anonKey)return null;
     paintClient=window.supabase.createClient(cfg.supabaseUrl,cfg.anonKey,{
+      global:globalThis.TrackerSupabaseEfficiency?{fetch:globalThis.TrackerSupabaseEfficiency.wrap(fetch.bind(globalThis))}:{},
       auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}
     });
     return paintClient;

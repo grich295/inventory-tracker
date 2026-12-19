@@ -1,0 +1,24 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const candidates=['../tracker-supabase-efficiency.js','../src/tracker-supabase-efficiency.js'];
+const source=candidates.map(p=>path.join(__dirname,p)).find(p=>fs.existsSync(p));
+const ctx=vm.createContext({});vm.runInContext(fs.readFileSync(source,'utf8'),ctx);
+let now=0;const m=ctx.TrackerSupabaseEfficiency.create({now:()=>now});
+(async()=>{
+ const request={method:'POST',headers:{Authorization:'test-not-recorded'},body:'never read'};
+ const response={status:200};let actual=0;
+ const send=m.wrap(async(i,o)=>{actual++;assert.equal(i,'url');assert.equal(o,request);return response;});
+ for(let i=0;i<240;i++)assert.equal(await send('url',request),response);
+ assert.equal(actual,240);assert.equal(m.snapshot().level,'high');
+ assert.equal(m.optionalInterval(300000,900000),900000);
+ await m.wrap(async()=>({status:429}))('x');
+ assert.equal(m.snapshot().level,'critical');
+ assert.equal(m.optionalInterval(350,2000),1400);
+ await assert.rejects(m.wrap(async()=>{throw Error('failure')})('x'));
+ await assert.rejects(m.wrap(async()=>{const e=Error('cancelled');e.name='AbortError';throw e})('x'));
+ assert.equal(m.snapshot().recent.failures,2);
+ m.noteDeferred();assert.equal(m.snapshot().recent.deferred,1);
+ assert(!JSON.stringify(m.snapshot()).includes('test-not-recorded'));
+ now=301000;assert.equal(m.snapshot().level,'normal');assert.equal(m.optionalInterval(350,2000),350);
+ assert.equal(m.snapshot().total.requests,243);assert.equal(m.snapshot().recent.requests,0);
+ console.log('Request pressure, bounded optional intervals, recovery, transparent writes and cancellation passed');
+})().catch(e=>{console.error(e);process.exitCode=1});
