@@ -4573,13 +4573,6 @@ Keep this file somewhere secure.
 
         try{
           await sendClientStockOperation(op);
-          if(type==='USE'&&S.pendingSafetyGrace?.itemId===item.id){
-            const grace=S.pendingSafetyGrace;S.pendingSafetyGrace=null;
-            try{await consumeSafetyFinalWarning(item.id,grace.stateKey,grace.snapshot,quantity);}catch(e){console.warn('Could not record final Safety Bridge warning use',e);}
-          }
-          try{await loadData();}catch(err){setNotice('Stock action recorded. Refresh the inventory before making another change.','error');closeModal();render();return;}
-          setNotice(`${item.name}: ${type.toLowerCase()} recorded.`);
-          finishStock();
         }catch(err){
           if(isNetworkError(err)){
             queueStockOperation(op);
@@ -4587,8 +4580,16 @@ Keep this file somewhere secure.
             finishStock();
             return;
           }
-          showFormMessage(parseError(err));
+          throw err;
         }
+        // Only a failed submission can enter the offline queue.
+        if(type==='USE'&&S.pendingSafetyGrace?.itemId===item.id){
+          const grace=S.pendingSafetyGrace;S.pendingSafetyGrace=null;
+          try{await consumeSafetyFinalWarning(item.id,grace.stateKey,grace.snapshot,quantity);}catch(e){console.warn('Could not record final Safety Bridge warning use',e);}
+        }
+        try{await loadData();}catch(err){setNotice('Stock action recorded. Refresh the inventory before making another change.','error');closeModal();render();return;}
+        setNotice(`${item.name}: ${type.toLowerCase()} recorded.`);
+        finishStock();
       }catch(err){
         showFormMessage(parseError(err));
       }finally{
@@ -4973,6 +4974,11 @@ Keep this file somewhere secure.
     return !modal.dataset.edited||window.confirm('Discard the changes in this form?');
   }
   window.addEventListener('beforeunload',e=>{if(document.querySelector('#modalBackdrop[data-edited]')){e.preventDefault();e.returnValue=''}});
+  window.addEventListener('keydown',e=>{
+    if(e.key!=='Escape'||e.defaultPrevented||e.isComposing||e.repeat)return;
+    const modal=document.getElementById('modalBackdrop');
+    if(modal?.querySelector('[data-close]')&&allowExit(modal))closeModal();
+  });
   function showModal(html) {
     const old=document.getElementById('modalBackdrop');
     const replacing=!!old;

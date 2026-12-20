@@ -44,11 +44,13 @@ const {chromium}=require('playwright'),fs=require('node:fs'),path=require('node:
  await fill('#homeSearch','W2');await click('#homeMatches [data-quick=USE]');
  assert.equal(await el('#fromLocationName').inputValue(),'Workshop');
  await fill('#actionQty','1');page.once('dialog',d=>d.dismiss());await click('[data-close]');assert(await el('#actionQty').isVisible());
+ const backPrompt=page.waitForEvent('dialog');await page.evaluate(()=>history.back());await (await backPrompt).dismiss();
+ assert.equal(await el('#actionQty').inputValue(),'1');
  await click('#confirmStockActionBtn');await el('#stockActionForm').waitFor({state:'detached'});
  assert.equal(await page.evaluate(()=>fixtureCalls.filter(c=>c.name==='apply_use_stock_from_location_v845').length),1);
  console.log('Home search, cancel protection and Use passed');
  await click('#homeFind button');assert.equal(await el('#itemSearch').inputValue(),'W2');
- await click('[data-quick=ADD]');assert.equal(await el('#toBinRef').inputValue(),'W2');await click('[data-close]');
+ await click('[data-quick=ADD]');assert.equal(await el('#toBinRef').inputValue(),'W2');await page.keyboard.press('Escape');await el('#stockActionForm').waitFor({state:'detached'});
  await click('[data-quick=MOVE]');assert.equal(await el('#fromBinRef').inputValue(),'W2');assert.equal(await el('#toLocationName').inputValue(),'');await click('[data-close]');
  await click('.daily-nav [data-page=orders]');await click('[data-order-tab=open]');await fill('.order-search input','missing');assert.equal(await el('.order-card:visible').count(),0);
  await fill('.order-search input','PO-001');await click('[data-receive-order]');await fill('#receiveQty','3');
