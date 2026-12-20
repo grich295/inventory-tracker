@@ -1,23 +1,37 @@
-name: Inventory workflow checks
+name: Verify served Inventory Tracker release
 on:
   push:
     branches: [review/inventory-navigation-8729]
 permissions:
   contents: read
 jobs:
-  checks:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check public release files against tested revision
+        run: |
+          set -eu
+          base=https://grich295.github.io/inventory-tracker
+          for attempt in {1..12}; do
+            if curl --max-time 10 -fsSL "$base/version.json?v=8729-$attempt" -o /tmp/manifest; then
+              grep -m1 -E '"version"' /tmp/manifest | cut -c1-55 || true
+              if cmp -s version.json /tmp/manifest; then break; fi
+            fi
+            sleep 8
+          done
+          cmp version.json /tmp/manifest
+          for asset in index.html app-loader.js app.js styles.css sw.js photo-match.js; do
+            curl --retry 2 -fsSL "$base/$asset?v=8729" -o /tmp/served
+            cmp "$asset" /tmp/served
+            echo "Verified $asset"
+          done
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: node tests/navigation-bins.test.cjs && npm run test:security-health
       - run: npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-fund --no-audit playwright@1.56.1
       - run: NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROME_PATH="$(which google-chrome)" node tests/daily-stock-browser.cjs
-      - if: always()
-        run: |
-          for url in https://grich295.github.io/inventory-tracker/ https://inventory-tracker.pages.dev/; do echo "$url"; curl -fsSL --max-time 8 "${url}version.json" | grep -m1 '"version"' | cut -c1-60 || true; done
