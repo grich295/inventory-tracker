@@ -1,4 +1,4 @@
-/* Inventory Tracker v8.7.21 CLEAN - local photo search suggestions. */
+/* Inventory Tracker v8.7.29 CLEAN - local photo search suggestions. */
 (() => {
   'use strict';
 
@@ -7,7 +7,7 @@
   const LIVE_APP_URL = 'https://grich295.github.io/inventory-tracker/';
   const configured = cfg.supabaseUrl && cfg.anonKey && !cfg.supabaseUrl.includes('YOUR_PROJECT') && !cfg.anonKey.includes('YOUR_SUPABASE');
   const IOS_SCANNER = /iP(?:hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.21';
+  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.29';
 
   if (!configured || !window.supabase) {
     app.innerHTML = `
@@ -109,11 +109,31 @@
 
   // Browser/PWA navigation history. Android's Back button should move back
   // through Inventory Tracker before it is allowed to leave the app.
+  // Transient preferences belong to this signed-in session and role only.
+  const work={owner:'',home:'',orders:'',repeat:false,advanced:false,positions:new Map()};
+  function scopeWork(){
+    const owner=S.session?.user?.id?S.session.user.id+'|'+effectiveRole():'';
+    if(work.owner===owner)return;
+    if(work.owner){
+      Object.assign(S,{search:'',positionFilter:'',locationFilter:'',categoryFilter:'',showArchived:false,lowStockFilter:false,selectedItemId:null,orderTab:'suggested'});
+      document.getElementById('modalBackdrop')?.remove();modalParent=null;
+    }
+    Object.assign(work,{owner,home:'',orders:'',repeat:false,advanced:false});work.positions.clear();
+  }
+  function rememberPage(){
+    if(history.state?.inventoryTracker&&!history.state.modal&&history.state.page===S.page)
+      history.replaceState(navState({modal:false,y:window.scrollY}),'',location.href);
+  }
+  function restoreY(y){
+    const page=S.page,owner=work.owner;
+    requestAnimationFrame(()=>{if(S.page===page&&owner===work.owner)window.scrollTo(0,y||0)});
+  }
   let suppressNextPopstate = false;
-  const navState = (extra={}) => ({ inventoryTracker:true, page:S.page, itemFilters:{search:S.search,categoryFilter:S.categoryFilter,locationFilter:S.locationFilter,positionFilter:S.positionFilter,lowStockFilter:S.lowStockFilter,showArchived:S.showArchived},orderTab:S.orderTab, ...extra });
+  const navState = (extra={}) => ({ inventoryTracker:true, page:S.page, owner:work.owner, y:window.scrollY, home:work.home, orderQuery:work.orders, itemFilters:{search:S.search,categoryFilter:S.categoryFilter,locationFilter:S.locationFilter,positionFilter:S.positionFilter,lowStockFilter:S.lowStockFilter,showArchived:S.showArchived,inStockOnly:!!S.inStockOnly},orderTab:S.orderTab, ...extra });
   function ensureNavigationHistory() {
     if(!S.session || S.passwordMode) return;
     const state=history.state;
+    scopeWork();
     const current=navState({modal:false,guard:false});
     // Installed PWAs often launch with a single history entry. Seed a protected
     // root entry plus the current app entry so Android Back always has an
@@ -144,9 +164,10 @@
     S.page=page;
     try{history.replaceState(history.state||{},'',location.pathname);}catch(_){}
   }
-  function navigatePage(page,{replace=false,keepItemFilters=false}={}) {
+  function navigatePage(page,{replace=false,keepItemFilters=false,confirmed=false}={}) {
     if(!page) return;
     const previousPage=S.page;
+    if(typeof rememberPage==='function'&&previousPage!==page)rememberPage();
     if(['admin','users','binsetup','safetybridge','legacy','backup'].includes(page)&&!canAdmin())page='dashboard';
     if(effectiveRole()==='staff'){
       const blocked=['locations','orders','reports','history','admin','users','binsetup','safetybridge','legacy','backup'];
@@ -154,19 +175,21 @@
     }
     const modal=document.getElementById('modalBackdrop');
     if(modal){
+      if(!confirmed&&typeof allowExit==='function'&&!allowExit(modal))return;
       closeModal(true);
       // Replace the modal entry rather than leaving an empty modal in Back history.
       if(history.state?.modal) replace=true;
     }
     if(page==='items'&&!keepItemFilters){
-      S.search='';S.categoryFilter='';S.locationFilter='';S.positionFilter='';S.lowStockFilter=false;S.showArchived=false;
+      S.search='';S.categoryFilter='';S.locationFilter='';S.positionFilter='';S.lowStockFilter=false;S.showArchived=false;S.inStockOnly=false;
     }
     S.page=page;
     S.selectedItemId=null;
-    const state=navState({modal:false});
+    const state=navState({modal:false,y:0});
     if(replace) history.replaceState(state,'',location.href);
     else if(previousPage!==page||history.state?.modal) history.pushState(state,'',location.href);
     render();
+    if(typeof restoreY==='function'&&previousPage!==page)restoreY(0);
     if((previousPage==='scan'||previousPage==='stocktake')&&S.page!==previousPage) flushLiveRefreshSoon();
   }
   function pushModalHistory() {
@@ -174,6 +197,7 @@
     // A chain of modal actions counts as one screen for Back. This prevents
     // repeated modal replacements from creating a long stack of dead views.
     if(history.state?.inventoryTracker && history.state.modal) return;
+    rememberPage();
     history.pushState(navState({modal:true}),'',location.href);
   }
 
@@ -844,6 +868,7 @@
   function render() {
     stopScanner();
     ensureUiMode();
+    scopeWork();
     if(S.session&&effectiveRole()==='staff'){
       const blocked=['locations','orders','reports','history','admin','users','binsetup','safetybridge','legacy','backup'];
       if(blocked.includes(S.page)||(S.page==='stocktake'&&!assignedOpenStocktake()))S.page='dashboard';
@@ -851,10 +876,13 @@
     if(S.session&&!canAdmin()&&['admin','users','binsetup','safetybridge','legacy','backup'].includes(S.page))S.page='dashboard';
     if (!S.session) return renderLogin();
     if (S.passwordMode) return renderPasswordUpdate();
+    const focused=document.activeElement;
+    const resume=focused&&['homeSearch','itemSearch'].includes(focused.id)?[focused.id,focused.selectionStart,focused.selectionEnd]:null;
     const parent=['users','binsetup','safetybridge','legacy','backup'].includes(S.page)?'admin':S.page==='history'?'reports':null;
     app.innerHTML = shellHtml((parent?`<div class="toolbar"><button class="btn ghost" data-go="${parent}">← ${parent==='admin'?'Admin':'Reports'}</button></div>`:'')+pageHtml());
     bindShell();
     bindPage();
+    if(resume){const el=document.getElementById(resume[0]);if(el){el.focus({preventScroll:true});el.setSelectionRange(resume[1],resume[2])}}
   }
 
   function renderLogin() {
@@ -917,15 +945,24 @@
   }
 
   function shellHtml(content) {
-    const nav = effectiveRole()==='staff'
-      ? [['dashboard','Home'],['scan','Scan'],['items','Items'],['help','Help']]
-      : [['dashboard','Home'],['scan','Scan'],['items','Items'],['locations','Locations'],['orders','Orders'],['reports','Reports'],['help','Help']];
-    if(canAdmin()||assignedOpenStocktake()) nav.splice(nav.length-1,0,['stocktake','Stocktake']);
-    if(canAdmin()) nav.splice(nav.length-1,0,['admin','Admin']);
+    const stock=[['items','Items']];
+    if(canManage())stock.push(['locations','Locations']);
+    if(canAdmin()||assignedOpenStocktake())stock.push(['stocktake','Stocktake']);
+    if(canAdmin())stock.push(['binsetup','Bin setup']);
+    const manage=[['reports','Reports'],['history','Audit history']];
+    if(canAdmin())manage.push(['admin','Admin']);
+    const groups=[['dashboard','Home'],['items','Stock',stock],['scan','Scan']];
+    if(canManage())groups.push(['orders','Orders'],['reports','Management',manage]);
+    const current=([page,,children])=>page===S.page||children?.some(([k])=>k===S.page)||(page==='reports'&&['users','safetybridge','legacy','backup'].includes(S.page));
+    const subnav=groups.find(current)?.[2]||[];
+    const tabs=(entries,primary)=>entries.map(entry=>{const [key,title]=entry,active=primary?current(entry):key===S.page||key==='admin'&&['users','safetybridge','legacy','backup'].includes(S.page);
+      return `<button type="button" data-page="${key}" ${active?'class="active" aria-current="page"':''}>${title}</button>`;
+    }).join('');
     const modeLabel=isAdminUserMode()?'User mode':'Admin';
     return `<div class="shell">
-      <div class="topbar"><div><div class="brand">Inventory Tracker <span class="app-version-badge">v${APP_VERSION}</span></div><div class="userline">${esc(S.profile?.display_name || S.session.user.email)} · ${esc(actualCanAdmin()?modeLabel:roleLabel(effectiveRole()))}</div></div><div class="top-actions">${actualCanAdmin()?`<button class="btn secondary" id="viewModeBtn">${isAdminUserMode()?'Return to Admin':'Switch to User'}</button>`:''}<button class="btn secondary" id="logoutBtn">Sign out</button></div></div>
-      <div class="nav">${nav.map(([p,t])=>`<button data-page="${p}" class="${S.page===p||(p==='admin'&&['users','binsetup','safetybridge','legacy','backup'].includes(S.page))||(p==='reports'&&S.page==='history')?'active':''}">${t}</button>`).join('')}</div>
+      <div class="topbar"><div><div class="brand">Inventory Tracker <span class="app-version-badge">v${APP_VERSION}</span></div><div class="userline">${esc(S.profile?.display_name || S.session.user.email)} · ${esc(actualCanAdmin()?modeLabel:roleLabel(effectiveRole()))}</div></div><div class="top-actions"><button class="btn secondary" data-page="help">Help</button>${actualCanAdmin()?`<button class="btn secondary" id="viewModeBtn">${isAdminUserMode()?'Return to Admin':'Switch to User'}</button>`:''}<button class="btn secondary" id="logoutBtn">Sign out</button></div></div>
+      <nav class="nav daily-nav" aria-label="Main">${tabs(groups,true)}</nav>
+      ${subnav.length>1?`<nav class="stock-tabs" aria-label="Section">${tabs(subnav,false)}</nav>`:''}
       <main class="content">${noticeHtml()}${offlineStatusHtml()}${content}</main>
     </div>`;
   }
@@ -938,7 +975,7 @@
   function bindShell() {
     document.getElementById('logoutBtn').onclick = () => {photoSearchCache.clear();photoSearchOwner='';sb.auth.signOut();};
     const modeBtn=document.getElementById('viewModeBtn');if(modeBtn)modeBtn.onclick=toggleAdminUserMode;
-    document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => navigatePage(b.dataset.page));
+    document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => navigatePage(b.dataset.page,{keepItemFilters:b.dataset.page==='items'}));
     const health=document.getElementById('adminSecurityHealth');if(health&&canAdmin())health.onclick=()=>void import('./security-health.js').then(module=>module.openSecurityHealth(sb,'inventory')).catch(e=>setNotice(parseError(e),'error'));
     const sync=document.getElementById('syncOfflineBtn');if(sync)sync.onclick=()=>syncOfflineQueue();
     const review=document.getElementById('reviewOfflineBtn');if(review)review.onclick=()=>showOfflineQueue();
@@ -1075,6 +1112,10 @@
 
     const common=`
       <div class="card help-role-banner">
+        <h3>Finding and updating stock</h3>
+        <p>Search Home by name, code or bin. Choose Use, Add or Move, then check the item, location and quantity before confirming. Scan next item after saving returns you to the scanner.</p>
+        <p>Stock opens the item list and available storage and stocktake tools. Scan includes photo search. A fitting or location photo can help identify a part. Always check the suggested item.</p>
+        ${canManage()?'<p>Orders groups requests and deliveries. Management opens reports and audit history. Administrators can select Admin there.</p>':''}
         <h2>Help</h2>
         <p><strong>Your role: ${roleName}</strong></p>
         <p class="muted">Use your own login so stock actions and audit history are recorded against the correct person.</p>
@@ -1283,7 +1324,7 @@
 
   function stocktakeStatusCardHtml() {
     const task=assignedOpenStocktake();
-    if(!task) return `<div class="card stocktake-status good" id="stocktakeStatusCard"><div class="muted">Stocktake</div><div class="stocktake-status-title">✓ None assigned</div><div class="muted">No stocktake action is due.</div></div>`;
+    if(!task) return '';
     const overdue=task.status==='OVERDUE'||(task.due_at&&new Date(task.due_at).getTime()<Date.now());
     const cls=overdue?'danger':'warn';
     const label=overdue?'Stocktake overdue':'Stocktake due';
@@ -1292,21 +1333,22 @@
 
   function userDeliveryStatusCardHtml() {
     const outstanding=S.purchaseOrders.filter(o=>['OPEN','PART_RECEIVED'].includes(o.status));
-    if(!outstanding.length) return `<div class="card stocktake-status good"><div class="muted">Deliveries</div><div class="stocktake-status-title">✓ None waiting</div><div class="muted">No open orders are waiting to be received.</div></div>`;
+    if(!outstanding.length)return '';
     const units=outstanding.reduce((a,o)=>a+orderRemaining(o),0);
     return `<div class="card stocktake-status warn" id="userDeliveriesCard"><div class="muted">Deliveries</div><div class="stocktake-status-title">• ${outstanding.length} order${outstanding.length===1?'':'s'} waiting</div><div class="muted">${qty(units)} unit${Math.abs(units-1)<1e-9?'':'s'} still on order</div><div class="actions"><button class="btn good" id="dashReceiveDeliveries" type="button">Receive delivery</button></div></div>`;
   }
 
   function openUserDeliveries() {
     const outstanding=S.purchaseOrders.filter(o=>['OPEN','PART_RECEIVED'].includes(o.status));
-    showModal(`<header data-delivery-list><div><h2>Receive deliveries</h2><div class="muted">Open orders waiting to be received</div></div><button class="close" data-close>×</button></header><div class="order-list">${outstanding.map(purchaseOrderCard).join('')||'<div class="notice good">No deliveries are waiting.</div>'}</div>`);
+    showModal(`<header data-delivery-list><div><h2>Receive deliveries</h2><div class="muted">Open orders waiting to be received</div></div><button class="close" data-close>×</button></header>${orderSearch()}<div class="order-list">${outstanding.map(purchaseOrderCard).join('')||'<div class="notice good">No deliveries are waiting.</div>'}</div>`);
+    bindOrderSearch(document.getElementById('modalBackdrop'));
     document.querySelectorAll('[data-receive-order]').forEach(b=>b.onclick=e=>{e.stopPropagation();openReceiveOrder(b.dataset.receiveOrder);});
     document.querySelectorAll('[data-item]').forEach(el=>el.onclick=()=>openItem(el.dataset.item));
   }
 
   function dashboardHtml() {
     const active = S.items.filter(i=>i.active);
-    const totalUnits = S.balances.reduce((a,b)=>a+num(b.quantity),0);
+    const totalUnits = active.reduce((a,i)=>a+Math.max(0,itemTotal(i.id)),0);
     const low = active.filter(i => num(i.reorder_level)>0 && itemTotal(i.id)<=num(i.reorder_level));
     const mStart = new Date(); mStart.setDate(1); mStart.setHours(0,0,0,0);
     const usedMonth = S.transactions.filter(t=>countsAsUsage(t) && new Date(t.occurred_at)>=mStart).reduce((a,t)=>a+num(t.quantity),0);
@@ -1315,25 +1357,32 @@
     const recent = S.transactions.slice(0,8);
     const userView=effectiveRole()==='staff';
     return `
+      <section class="card find-stock">
+        <form id="homeFind" role="search"><label for="homeSearch">Find stock</label><div class="find-line"><input type="search" id="homeSearch" autocomplete="off" placeholder="Name, code, location or bin" value="${esc(work.home)}"><button class="btn" type="submit">View all</button></div></form>
+        <div class="home-tools"><button class="btn good" data-go="scan">Scan QR</button><button class="btn secondary" data-photo-search>Find by photo</button>${canManage()?'<button class="btn ghost" id="dashAddItem">Add item</button>':''}</div>
+        <div id="homeMatches" class="item-list"></div>
+      </section>
       ${stocktakeStatusCardHtml()}
       ${userView?userDeliveryStatusCardHtml():''}
+      ${!userView&&onOrderUnits?`<button class="card delivery-shortcut" data-go="orders" data-order-tab-go="open">Receive deliveries · ${qty(onOrderUnits)} units outstanding →</button>`:''}
+      ${dashboardPersonalHtml()}
+      <details class="overview" ${!userView&&(low.length||requestedUnits)?'open':''}><summary>Stock overview${!userView?' · '+low.length+' low stock':''}</summary>
       <div class="grid cards" style="margin-top:1rem">
-        <div class="card"><div class="muted">Active items</div><div class="stat">${active.length}</div></div>
-        <div class="card"><div class="muted">Units in stock</div><div class="stat">${qty(totalUnits)}</div></div>
-        ${userView?`<div class="card"><div class="muted">Used this month</div><div class="stat">${qty(usedMonth)}</div></div>`:`<div class="card" data-go="items" data-low-stock-go="true" role="button" tabindex="0" title="View low-stock items"><div class="muted">Low-stock items</div><div class="stat">${low.length}</div></div><div class="card" data-go="orders" data-order-tab-go="requested" role="button" tabindex="0" title="Open Requests"><div class="muted">Units requested</div><div class="stat">${qty(requestedUnits)}</div></div><div class="card" data-go="orders" data-order-tab-go="open" role="button" tabindex="0" title="Open On Order"><div class="muted">Units on order</div><div class="stat">${qty(onOrderUnits)}</div></div><div class="card"><div class="muted">Used this month</div><div class="stat">${qty(usedMonth)}</div></div>`}
+        <div class="card" role="button" tabindex="0" data-go="items"><div class="muted">Active items</div><div class="stat">${active.length}</div></div>
+        <div class="card" role="button" tabindex="0" data-go="items" data-in-stock="1"><div class="muted">Units in stock</div><div class="stat">${qty(totalUnits)}</div></div>
+        ${userView?`<div class="card"><div class="muted">Used this month</div><div class="stat">${qty(usedMonth)}</div></div>`:`<div class="card" data-go="items" data-low-stock-go="true" role="button" tabindex="0" title="View low-stock items"><div class="muted">Low-stock items</div><div class="stat">${low.length}</div></div><div class="card" data-go="orders" data-order-tab-go="requested" role="button" tabindex="0" title="Open Requests"><div class="muted">Units requested</div><div class="stat">${qty(requestedUnits)}</div></div><div class="card" data-go="orders" data-order-tab-go="open" role="button" tabindex="0" title="Open On Order"><div class="muted">Units on order</div><div class="stat">${qty(onOrderUnits)}</div></div><div class="card" data-go="reports" data-month-usage="1" role="button" tabindex="0"><div class="muted">Used this month</div><div class="stat">${qty(usedMonth)}</div></div>`}
       </div>
-      <div class="toolbar" style="margin-top:1rem"><button class="btn good" data-go="scan">Scan Stock QR</button><button class="btn" data-go="items">Manual search</button><button class="btn secondary" data-photo-search>Find item by photo</button>${canManage()?'<button class="btn secondary" id="dashAddItem">Add new item</button>':''}</div>
+      </details>
       ${S.offline?`<div class="notice warn"><strong>Offline stock mode:</strong> QR/manual search and stock Add, Use, Move and Adjust are available. Orders, user/admin changes, stocktake submission and other database changes need a connection. Any queued stock changes are checked against the live database when syncing.</div>`:''}
       ${!userView&&S.watchdogIssues?.length?`<div class="notice ${watchdogSeverity()==='CRITICAL'?'error':'warn'}" style="margin-top:1rem"><strong>System health: ${watchdogSeverity()==='CRITICAL'?'critical issue':'check required'}.</strong> ${S.watchdogIssues.length} open integrity issue${S.watchdogIssues.length===1?'':'s'} detected by the automatic watchdog. <button class="btn ghost small" id="watchdogDetailsBtn" type="button">Details</button></div>`:''}
-      ${dashboardPersonalHtml()}
       ${canAdmin()&&backupDue()?`<div class="notice warn" style="margin-top:1rem"><strong>Admin backup due.</strong> ${lastBackupAt()?`Last backup: ${esc(fmtDate(lastBackupAt()))}.`:'No app backup has been recorded on this device yet.'} <button class="btn ghost" data-go="backup">Open Backup</button></div>`:''}
       ${!userView&&low.length?`<div class="card"><h3>Low stock</h3><div class="item-list">${low.slice(0,8).map(itemRowHtml).join('')}</div></div>`:''}
-      ${!userView?`<div class="card" style="margin-top:1rem"><h3>Recent activity</h3>${transactionTable(recent)}</div>`:''}`;
+      ${!userView?`<details class="card" style="margin-top:1rem"><summary>Recent activity</summary>${transactionTable(recent)}</details>`:''}`;
   }
 
   function scanHtml() {
     return `<div class="scan-box">
-      <div class="card"><h2>Scan Stock QR</h2><p class="muted">Point the rear camera at the QR code on the bin or item label. For small labels, use <strong>Small QR Auto</strong> and keep the code near the centre guide.</p>
+      <div class="card"><button type="button" class="btn secondary" data-photo-search>Find item by photo</button><h2>Scan Stock QR</h2><p class="muted">Point the rear camera at the QR code on the bin or item label. For small labels, use <strong>Small QR Auto</strong> and keep the code near the centre guide.</p>
         <div id="reader" class="scanner live-scanner">
           <video id="qrVideo" playsinline muted autoplay></video>
           <canvas id="qrCanvas" class="hidden"></canvas>
@@ -1361,6 +1410,36 @@
     </div>`;
   }
 
+  function stockRow(i){
+    if(!i.active)return itemRowHtml(i);
+    const has=itemTotal(i.id)>0;
+    return `<article class="stock-result">${itemRowHtml(i)}<div class="row-tools" aria-label="${esc(i.name)} stock actions">${[['USE','Use'],['ADD','Add'],['MOVE','Move']].map(([type,label])=>`<button type="button" class="btn ${type==='USE'?'good':'ghost'}" data-quick="${type}" data-for-item="${esc(i.id)}" ${type!=='ADD'&&!has?'disabled':''}>${label}</button>`).join('')}</div></article>`;
+  }
+  function bindHomeSearch(){
+    const field=document.getElementById('homeSearch'),list=document.getElementById('homeMatches');
+    function update(){
+      if(!field.isConnected)return;
+      const found=work.home.trim()?filteredItems({search:work.home}):[];
+      list.innerHTML=work.home.trim()?`<small role="status">${found.length} matching items${found.length>6?' · showing first 6':''}</small>${found.slice(0,6).map(stockRow).join('')}`:'';
+      list.querySelectorAll('[data-item]').forEach(el=>el.onclick=()=>openItem(el.dataset.item));
+      hydrateItemThumbnails(list);
+    }
+    field.oninput=()=>{work.home=field.value;clearTimeout(field.timer);field.timer=setTimeout(update,125)};
+    document.getElementById('homeFind').onsubmit=e=>{
+      e.preventDefault();rememberPage();
+      Object.assign(S,{search:field.value,categoryFilter:'',locationFilter:'',positionFilter:'',lowStockFilter:false,inStockOnly:false,showArchived:false});
+      navigatePage('items',{keepItemFilters:true});
+    };
+    update();
+  }
+  app.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-quick]');if(!b||b.disabled||app.dataset.quickBusy||!S.profile?.active)return;
+    const item=byId(S.items,b.dataset.forItem);if(!item?.active)return;
+    const source=S.page==='items'&&S.positionFilter&&itemPositions(item.id).some(p=>p.location_id===S.positionFilter)?S.positionFilter:null;
+    app.dataset.quickBusy='1';b.disabled=true;
+    try{rememberPage();await requestStockAction(item,b.dataset.quick,b.dataset.quick==='ADD'?null:source)}
+    finally{delete app.dataset.quickBusy;if(b.isConnected)b.disabled=false}
+  });
   function itemRowHtml(i) {
     const total=itemTotal(i.id);
     const low=num(i.reorder_level)>0&&total<=num(i.reorder_level);
@@ -1520,13 +1599,14 @@
       .sort((a,b)=>(a.kind===b.kind?b.suggestion.percent-a.suggestion.percent:(a.kind==='uncategorised'?-1:1))||a.item.name.localeCompare(b.item.name));
   }
 
-  function filteredItems() {
-    const q=S.search.toLowerCase().trim();
-    return S.items.filter(i=>S.showArchived?!i.active:i.active).filter(i=>{
-      if(S.lowStockFilter&&!(num(i.reorder_level)>0&&itemTotal(i.id)<=num(i.reorder_level)))return false;
-      if(S.positionFilter&&!itemPositions(i.id).some(b=>b.location_id===S.positionFilter))return false;
-      if(S.categoryFilter && String(i.category||'')!==S.categoryFilter) return false;
-      if(S.locationFilter&&!itemPositions(i.id).some(b=>num(b.quantity)>0&&byId(S.locations,b.location_id)?.location_name===S.locationFilter))return false;
+  function filteredItems(filters=S) {
+    const q=filters.search.toLowerCase().trim();
+    return S.items.filter(i=>filters.showArchived?!i.active:i.active).filter(i=>{
+      if(filters.inStockOnly&&itemTotal(i.id)<=0)return false;
+      if(filters.lowStockFilter&&!(num(i.reorder_level)>0&&itemTotal(i.id)<=num(i.reorder_level)))return false;
+      if(filters.positionFilter&&!itemPositions(i.id).some(b=>b.location_id===filters.positionFilter))return false;
+      if(filters.categoryFilter && String(i.category||'')!==filters.categoryFilter) return false;
+      if(filters.locationFilter&&!itemPositions(i.id).some(b=>num(b.quantity)>0&&byId(S.locations,b.location_id)?.location_name===filters.locationFilter))return false;
       if(!q) return true;
       const positionText=itemPositions(i.id).map(b=>locationLabel(byId(S.locations,b.location_id))).join(' ');
       return [i.name,i.item_code,i.qr_value,i.category,positionText].join(' ').toLowerCase().includes(q);
@@ -1536,9 +1616,9 @@
   function itemsHtml() {
     const filtered=filteredItems();
     const reviewCount=canManage()?categoryReviewRows().length:0;
-    return `${(S.lowStockFilter||S.positionFilter)?`<div class="notice"><strong>${S.lowStockFilter?"Low-stock items":esc(locationLabel(byId(S.locations,S.positionFilter)))}</strong> <button class="btn ghost small" id="clearItemDrilldown">Clear filter</button></div>`:""}<div class="toolbar"><button class="btn secondary" data-photo-search>Find item by photo</button><input id="itemSearch" value="${esc(S.search)}" placeholder="Search item, code, location or bin"><select id="itemLocationFilter" aria-label="Stock location"><option value="">All locations</option>${locationNames().map(name=>`<option value="${esc(name)}" ${S.locationFilter===name?'selected':''}>${esc(name)}</option>`).join('')}</select><select id="categoryFilter"><option value="">All categories</option>${categoryNames().map(c=>`<option value="${esc(c)}" ${S.categoryFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select>${canManage()?`<button class="btn" id="addItemBtn">Add new item</button><button class="btn ${reviewCount?'warn':'ghost'}" id="categoryReviewBtn">Category Review${reviewCount?` (${reviewCount})`:' ✓'}</button>`:''}${canAdmin()?`<button class="btn ghost" id="toggleArchivedBtn">${S.showArchived?'Active items':'Archived items'}</button><button class="btn ghost" id="manageCategoriesBtn">Categories</button>`:''}</div>
+    return `${(S.search||S.categoryFilter||S.locationFilter||S.inStockOnly||S.lowStockFilter||S.positionFilter)?'<button class="btn ghost small" id="resetStockFilters">Clear all filters</button>':''}${S.inStockOnly?'<div class="notice">In stock only</div>':''}${(S.lowStockFilter||S.positionFilter)?`<div class="notice"><strong>${S.lowStockFilter?"Low-stock items":esc(locationLabel(byId(S.locations,S.positionFilter)))}</strong> <button class="btn ghost small" id="clearItemDrilldown">Clear filter</button></div>`:""}<div class="toolbar"><button class="btn secondary" data-photo-search>Find item by photo</button><input id="itemSearch" value="${esc(S.search)}" placeholder="Search item, code, location or bin"><select id="itemLocationFilter" aria-label="Stock location"><option value="">All locations</option>${locationNames().map(name=>`<option value="${esc(name)}" ${S.locationFilter===name?'selected':''}>${esc(name)}</option>`).join('')}</select><select id="categoryFilter"><option value="">All categories</option>${categoryNames().map(c=>`<option value="${esc(c)}" ${S.categoryFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select>${canManage()?`<button class="btn" id="addItemBtn">Add new item</button><button class="btn ${reviewCount?'warn':'ghost'}" id="categoryReviewBtn">Category Review${reviewCount?` (${reviewCount})`:' ✓'}</button>`:''}${canAdmin()?`<button class="btn ghost" id="toggleArchivedBtn">${S.showArchived?'Active items':'Archived items'}</button><button class="btn ghost" id="manageCategoriesBtn">Categories</button>`:''}</div>
       <div id="itemCount" class="muted" style="margin-bottom:.6rem">${filtered.length} item${filtered.length===1?'':'s'}</div>
-      <div id="itemList" class="item-list">${filtered.map(itemRowHtml).join('') || '<div class="card">No matching items.</div>'}</div>`;
+      <div id="itemList" class="item-list">${filtered.map(stockRow).join('') || '<div class="card">No matching items.</div>'}</div>`;
   }
 
   function refreshItemSearchResults() {
@@ -1547,7 +1627,7 @@
     const count=document.getElementById('itemCount'), list=document.getElementById('itemList');
     if(count) count.textContent=`${filtered.length} item${filtered.length===1?'':'s'}`;
     if(list) {
-      list.innerHTML=filtered.map(itemRowHtml).join('') || '<div class="card">No matching items.</div>';
+      list.innerHTML=filtered.map(stockRow).join('') || '<div class="card">No matching items.</div>';
       list.querySelectorAll('[data-item]').forEach(el=>el.onclick=()=>openItem(el.dataset.item));
       hydrateItemThumbnails(list);
     }
@@ -1652,6 +1732,23 @@
     </div>`;
   }
 
+  function orderSearch(){
+    return `<label class="order-search">Find an order<input type="search" placeholder="Item, supplier or reference" value="${esc(work.orders)}"></label><div class="match-count muted" role="status"></div>`;
+  }
+  function bindOrderSearch(root){
+    const input=root?.querySelector('.order-search input');if(!input)return;
+    const cards=[...root.querySelectorAll('.order-list .order-card')],count=root.querySelector('.match-count');
+    const filter=()=>{
+      work.orders=input.value;
+      const words=input.value.trim().toLowerCase().split(/\s+/);let found=0;
+      for(const card of cards){
+        const text=card.textContent.toLowerCase();
+        card.hidden=!words.every(word=>text.includes(word));if(!card.hidden)found++;
+      }
+      count.textContent=work.orders.trim()?found+' of '+cards.length+' orders shown':'';
+    };
+    input.oninput=filter;filter();
+  }
   function ordersHtml() {
     const now=new Date();
     const months=orderUsageWindows(now);
@@ -1674,12 +1771,12 @@
     if(S.orderTab==='requested') {
       return `<div class="card"><h2>Requests awaiting order</h2><p class="muted">These have been requested but not yet ordered from a supplier. They do not count as On Order or deliveries.</p>${tabs}</div>
         <div class="grid cards" style="margin-top:1rem"><div class="card"><div class="muted">Requests awaiting confirmation</div><div class="stat">${requested.length}</div></div><div class="card"><div class="muted">Units requested</div><div class="stat">${qty(requestedUnits)}</div></div></div>
-        <div class="order-list" style="margin-top:1rem">${requested.map(requestedOrderCard).join('')||'<div class="card">No outstanding requests.</div>'}</div>`;
+        ${orderSearch()}<div class="order-list" style="margin-top:1rem">${requested.map(requestedOrderCard).join('')||'<div class="card">No outstanding requests.</div>'}</div>`;
     }
     if(S.orderTab==='open') {
       return `<div class="card"><h2>Orders</h2><p class="muted">Everyone can see what has been ordered. Any active user can receive a delivery; only admins/managers can create, edit or close orders.</p>${tabs}</div>
         <div class="grid cards" style="margin-top:1rem"><div class="card"><div class="muted">Open orders</div><div class="stat">${outstanding.length}</div></div><div class="card"><div class="muted">Units still on order</div><div class="stat">${qty(outstandingUnits)}</div></div></div>
-        <div class="order-list" style="margin-top:1rem">${outstanding.map(purchaseOrderCard).join('')||'<div class="card">Nothing is currently on order.</div>'}</div>`;
+        ${orderSearch()}<div class="order-list" style="margin-top:1rem">${outstanding.map(purchaseOrderCard).join('')||'<div class="card">Nothing is currently on order.</div>'}</div>`;
     }
 
     if(S.orderTab==='history') {
@@ -1759,12 +1856,14 @@
       <div class="form-grid">
         <div><label>Period</label><select id="reportPeriod"><option value="month" ${S.report.period==='month'?'selected':''}>This month</option><option value="all" ${S.report.period==='all'?'selected':''}>All time</option><option value="custom" ${S.report.period==='custom'?'selected':''}>Custom dates</option></select></div>
         <div><label>Item</label><select id="reportItem"><option value="">All items</option>${S.items.filter(i=>i.active).map(i=>`<option value="${i.id}" ${S.report.item===i.id?'selected':''}>${esc(i.name)}</option>`).join('')}</select></div>
-        <div><label>User</label><select id="reportUser"><option value="">All users</option><option value="legacy" ${S.report.user==='legacy'?'selected':''}>Legacy import</option>${S.profiles.map(p=>`<option value="${p.id}" ${S.report.user===p.id?'selected':''}>${esc(p.display_name)}</option>`).join('')}</select></div>
-        <div><label>Location</label><select id="reportLocation"><option value="">All locations</option>${locationNames().map(name=>`<option value="${esc(name)}" ${S.report.location===name?'selected':''}>${esc(name)}</option>`).join('')}</select></div>
-        <div><label>Bin Ref (optional)</label><input id="reportBin" value="${esc(S.report.bin)}" placeholder="e.g. B12"></div>
         <div class="customDates ${S.report.period==='custom'?'':'hidden'}"><label>From</label><input type="date" id="reportFrom" value="${esc(S.report.from)}"></div>
         <div class="customDates ${S.report.period==='custom'?'':'hidden'}"><label>To</label><input type="date" id="reportTo" value="${esc(S.report.to)}"></div>
       </div>
+      <details id="reportAdvanced" ${work.advanced?'open':''}><summary>More filters${S.report.user||S.report.location||S.report.bin?' · active':''}</summary><div class="form-grid">
+        <div><label>User</label><select id="reportUser"><option value="">All users</option><option value="legacy" ${S.report.user==='legacy'?'selected':''}>Legacy import</option>${S.profiles.map(p=>`<option value="${p.id}" ${S.report.user===p.id?'selected':''}>${esc(p.display_name)}</option>`).join('')}</select></div>
+        <div><label>Location</label><select id="reportLocation"><option value="">All locations</option>${locationNames().map(name=>`<option value="${esc(name)}" ${S.report.location===name?'selected':''}>${esc(name)}</option>`).join('')}</select></div>
+        <div><label>Bin Ref (optional)</label><input id="reportBin" value="${esc(S.report.bin)}" placeholder="e.g. B12"></div>
+      </div></details>
       <div class="actions"><button class="btn secondary" id="exportReport">Usage CSV</button><button class="btn" id="exportReportExcel">Usage Excel</button><button class="btn ghost" id="exportActivity">Activity CSV</button><button class="btn ghost" id="exportActivityExcel">Activity Excel</button></div>
     </div>
     <div class="grid cards" style="margin-top:1rem"><div class="card"><div class="muted">${esc(reportName)} usage</div><div class="stat">${qty(totalUsage)}</div></div><div class="card"><div class="muted">Usage transactions</div><div class="stat">${list.length}</div></div><div class="card"><div class="muted">Different items used</div><div class="stat">${summary.length}</div></div><div class="card"><div class="muted">All stock actions</div><div class="stat">${activity.length}</div></div></div>
@@ -2136,7 +2235,7 @@
     const recent=S.userPrefs.filter(x=>x.user_id===S.profile.id&&x.last_viewed_at).sort((a,b)=>new Date(b.last_viewed_at)-new Date(a.last_viewed_at)).map(x=>byId(S.items,x.item_id)).filter(i=>i?.active&&!fav.some(f=>f.id===i.id)).slice(0,6);
     const popular=companyPopularItems(6);
     const cards=(items,metric='')=>items.length?`<div class="quick-grid">${items.map(x=>{const i=x.item||x;return `<button class="quick-item" data-item="${i.id}">${i.primary_photo_path?`<img class="item-thumb" data-photo-path="${esc(i.primary_photo_path)}" alt="">`:''}<span><strong>${esc(i.name)}</strong><small>${metric&&x.q!=null?`${qty(x.q)} used overall · `:''}${qty(itemTotal(i.id))} in stock</small></span></button>`;}).join('')}</div>`:'<p class="muted">Nothing here yet.</p>';
-    return `<div class="personal-grid" style="margin-top:1rem"><div class="card"><h3>My Favourites</h3>${cards(fav)}</div><div class="card"><h3>My Recent Items</h3>${cards(recent)}</div><div class="card"><h3>Company Popular</h3>${cards(popular,'used')}</div></div>`;
+    return `<div class="personal-grid" style="margin-top:1rem"><div class="card"><h3>My Favourites</h3>${cards(fav)}</div><div class="card"><h3>My Recent Items</h3>${cards(recent)}</div><details class="card"><summary>Company popular</summary>${cards(popular,'used')}</details></div>`;
   }
 
   async function archiveItem(item) {
@@ -2573,10 +2672,14 @@ Keep this file somewhere secure.
   }
 
   function bindPage() {
-    document.querySelectorAll('[data-photo-search]').forEach(b=>b.onclick=openPhotoSearch);
+    document.querySelectorAll('[data-photo-search]').forEach(b=>b.onclick=async()=>{if(S.page==='scan')await stopScanner();openPhotoSearch()});
     document.querySelectorAll('[data-go]').forEach(b=>{
-      const go=()=>{if(b.dataset.orderTabGo)S.orderTab=b.dataset.orderTabGo;
-        if(b.dataset.lowStockGo){Object.assign(S,{search:'',categoryFilter:'',locationFilter:'',positionFilter:'',lowStockFilter:true,showArchived:false});navigatePage('items',{keepItemFilters:true});}
+      const go=()=>{
+        rememberPage();
+        if(b.dataset.orderTabGo){S.orderTab=b.dataset.orderTabGo;work.orders='';}
+        if(b.dataset.monthUsage){Object.assign(S.report,{period:'month',item:'',location:'',bin:'',user:'',graphItem:''})}
+        if(b.dataset.inStock){Object.assign(S,{search:'',categoryFilter:'',locationFilter:'',positionFilter:'',lowStockFilter:false,inStockOnly:true,showArchived:false});return navigatePage('items',{keepItemFilters:true})}
+        if(b.dataset.lowStockGo){Object.assign(S,{search:'',categoryFilter:'',locationFilter:'',positionFilter:'',lowStockFilter:true,inStockOnly:false,showArchived:false});navigatePage('items',{keepItemFilters:true});}
         else navigatePage(b.dataset.go);
       };
       b.onclick=go;if(b.getAttribute('role')==='button')b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}};
@@ -2590,6 +2693,7 @@ Keep this file somewhere secure.
       return;
     }
     if(S.page==='dashboard') {
+      bindHomeSearch();
       const b=document.getElementById('dashAddItem'); if(b) b.onclick=openAddItem;
       const d=document.getElementById('dashReceiveDeliveries'); if(d) d.onclick=openUserDeliveries;
       const w=document.getElementById('watchdogDetailsBtn'); if(w) w.onclick=showWatchdogDetails;
@@ -3088,35 +3192,37 @@ Keep this file somewhere secure.
     const matches=field=>active.filter(i=>String(i[field]||'').trim().toLowerCase()===v);
     const exact=matches('qr_value');const codes=exact.length?exact:matches('item_code');const candidates=codes.length?codes:matches('name');
     if(candidates.length===1)return openItem(candidates[0].id);
-    S.search=value; S.categoryFilter='';S.locationFilter='';S.positionFilter='';S.lowStockFilter=false;S.showArchived=false;
+    S.search=value; S.categoryFilter='';S.locationFilter='';S.positionFilter='';S.lowStockFilter=false;S.showArchived=false;S.inStockOnly=false;
     setNotice(candidates.length>1?'Multiple exact matches. Select the correct item.':'No exact QR match. Showing manual search results.','error');navigatePage('items',{keepItemFilters:true});
   }
 
   function bindItems() {
+    const reset=document.getElementById('resetStockFilters');if(reset)reset.onclick=()=>navigatePage('items');
     const inp=document.getElementById('itemSearch');
-    inp.oninput=()=>{S.search=inp.value; clearTimeout(inp._t); inp._t=setTimeout(refreshItemSearchResults,120);};
-    const clear=document.getElementById('clearItemDrilldown');if(clear)clear.onclick=()=>{S.positionFilter='';S.lowStockFilter=false;render();};
-    const loc=document.getElementById('itemLocationFilter');if(loc)loc.onchange=()=>{S.locationFilter=loc.value;S.positionFilter='';render();};
+    inp.oninput=()=>{S.search=inp.value; clearTimeout(inp._t); inp._t=setTimeout(()=>{if(inp.isConnected)refreshItemSearchResults()},120);};
+    const clear=document.getElementById('clearItemDrilldown');if(clear)clear.onclick=()=>{S.positionFilter='';S.lowStockFilter=false;S.inStockOnly=false;render();};
+    const loc=document.getElementById('itemLocationFilter');if(loc)loc.onchange=()=>{S.locationFilter=loc.value;S.positionFilter='';rememberPage();render();};
     const cat=document.getElementById('categoryFilter'); if(cat) cat.onchange=()=>{S.categoryFilter=cat.value;refreshItemSearchResults();};
     const add=document.getElementById('addItemBtn'); if(add) add.onclick=openAddItem;
-    const archived=document.getElementById('toggleArchivedBtn'); if(archived) archived.onclick=()=>{S.showArchived=!S.showArchived;S.search='';render();};
+    const archived=document.getElementById('toggleArchivedBtn'); if(archived) archived.onclick=()=>{S.showArchived=!S.showArchived;S.search='';S.inStockOnly=false;render();};
     const review=document.getElementById('categoryReviewBtn'); if(review) review.onclick=openCategoryReview;
     const manage=document.getElementById('manageCategoriesBtn'); if(manage) manage.onclick=openCategoryManager;
     hydrateItemThumbnails(document);
   }
 
   function bindLocations() {
-    document.querySelectorAll('[data-location-stock]').forEach(b=>b.onclick=()=>{S.locationFilter=b.dataset.locationStock;S.search='';S.categoryFilter='';S.positionFilter='';S.lowStockFilter=false;S.showArchived=false;navigatePage('items',{keepItemFilters:true});});
-    document.querySelectorAll('[data-position-stock]').forEach(b=>b.onclick=()=>{const p=byId(S.locations,b.dataset.positionStock);if(!p)return;Object.assign(S,{positionFilter:p.id,locationFilter:p.location_name,search:'',categoryFilter:'',lowStockFilter:false,showArchived:false});navigatePage('items',{keepItemFilters:true});});
+    document.querySelectorAll('[data-location-stock]').forEach(b=>b.onclick=()=>{S.locationFilter=b.dataset.locationStock;S.search='';S.categoryFilter='';S.positionFilter='';S.lowStockFilter=false;S.showArchived=false;S.inStockOnly=false;navigatePage('items',{keepItemFilters:true});});
+    document.querySelectorAll('[data-position-stock]').forEach(b=>b.onclick=()=>{const p=byId(S.locations,b.dataset.positionStock);if(!p)return;Object.assign(S,{positionFilter:p.id,locationFilter:p.location_name,search:'',categoryFilter:'',lowStockFilter:false,inStockOnly:false,showArchived:false});navigatePage('items',{keepItemFilters:true});});
     const b=document.getElementById('addLocationBtn'); if(b) b.onclick=openAddLocation;
     document.querySelectorAll('[data-rename-location]').forEach(btn=>btn.onclick=()=>openRenameLocation(btn.dataset.renameLocation));
     document.querySelectorAll('[data-delete-location]').forEach(btn=>btn.onclick=()=>openDeleteLocation(btn.dataset.deleteLocation));
   }
 
   function bindOrders() {
+    bindOrderSearch(app);
     const csv=document.getElementById('exportOrdersCsv'); if(csv) csv.onclick=exportOrdersCSV;
     const xls=document.getElementById('exportOrdersExcel'); if(xls) xls.onclick=exportOrdersExcel;
-    document.querySelectorAll('[data-order-tab]').forEach(b=>b.onclick=()=>{S.orderTab=b.dataset.orderTab;render();});
+    document.querySelectorAll('[data-order-tab]').forEach(b=>b.onclick=()=>{S.orderTab=b.dataset.orderTab;work.orders='';rememberPage();render();});
     document.querySelectorAll('[data-create-order]').forEach(b=>b.onclick=e=>{e.stopPropagation();openCreateOrder(b.dataset.createOrder,'OPEN');});
     document.querySelectorAll('[data-request-item]').forEach(b=>b.onclick=e=>{e.stopPropagation();openCreateOrder(b.dataset.requestItem,'REQUESTED');});
     document.querySelectorAll('[data-confirm-request]').forEach(b=>b.onclick=e=>{e.stopPropagation();openConfirmRequest(b.dataset.confirmRequest);});
@@ -3377,6 +3483,7 @@ Keep this file somewhere secure.
           <div><span>Still on order</span><strong>${qty(remaining)}</strong></div>
         </div>
         <label>Received now</label><input id="receiveQty" type="number" inputmode="decimal" min="0.01" max="${esc(remaining)}" step="0.01" value="${esc(remaining)}" required>
+        <div id="receiptPreview" class="muted" role="status"></div>
         <label>Put into location</label><select id="receiveLocation" required>${locationNameOptions(activeLocations())}</select>
         <label>Bin Ref (optional)</label><input id="receiveBin" list="receiveBinList" placeholder="e.g. B12"><datalist id="receiveBinList"></datalist>
         ${item?.default_location_id?`<div class="muted">Default storage: <strong>${esc(itemDefaultLabel(item))}</strong> · change it above if this delivery belongs somewhere else.</div>`:''}
@@ -3385,7 +3492,13 @@ Keep this file somewhere secure.
         <div class="actions"><button class="btn good" type="submit">Confirm receipt</button></div>
       </form>`);
     bindBinRefSuggestions('receiveLocation','receiveBin','receiveBinList',activeLocations(),null,false,item?itemDefaultPosition(item):null);
-    if(item) applyItemDefaultDestination(item,'receiveLocation','receiveBin');
+    if(item&&!applyItemDefaultDestination(item,'receiveLocation','receiveBin'))applyItemDefaultDestination(preferredStorage(item),'receiveLocation','receiveBin');
+    const received=document.getElementById('receiveQty');
+    const preview=()=>{
+      const n=num(received.value);
+      document.getElementById('receiptPreview').textContent=n<=0||n>remaining?'Enter a quantity within the outstanding balance.':n===remaining?'This will complete the order.':qty(remaining-n)+' will remain on order.';
+    };
+    received.oninput=preview;preview();
     const form=document.getElementById('receiveOrderForm'),button=form.querySelector('button[type=submit]');
     let saving=false,saved=false;
     form.onsubmit=async e=>{
@@ -3393,13 +3506,14 @@ Keep this file somewhere secure.
       const amount=num(document.getElementById('receiveQty').value),notes=document.getElementById('receiveNotes').value.trim()||null;
       const location=document.getElementById('receiveLocation').value,bin=document.getElementById('receiveBin').value;
       if(amount<=0||amount>remaining||!location){setNotice('Enter a valid quantity and storage location.','error');return;}
-      saving=true;button.disabled=true;button.textContent='Saving…';
+      saving=true;form.dataset.saving='1';button.disabled=true;button.textContent='Saving…';
       try{
         const locationId=await ensurePosition(location,bin);
         const {error}=await sb.rpc('receive_purchase_order',{p_order_id:orderId,p_quantity:amount,p_to_location_id:locationId,p_notes:notes});
         if(error)throw error;
         saved=true;
         try{await loadData();}catch(err){closeModal();setNotice('Receipt saved, but the list could not refresh. Refresh before receiving again.','error');render();return;}
+        rememberStorage(item,location,bin);
         const returnToDeliveries=effectiveRole()==='staff'&&S.page==='dashboard';
         if(!returnToDeliveries)closeModal();
         const updated=byId(S.purchaseOrders,orderId);
@@ -3407,7 +3521,7 @@ Keep this file somewhere secure.
         if(S.page==='orders')S.orderTab='open';
         render();if(returnToDeliveries)openUserDeliveries();
       }catch(err){setNotice(isNetworkError(err)?'Receipt could not be confirmed. Refresh the order before attempting another receipt.':parseError(err),'error');if(isNetworkError(err))saved=true;}
-      finally{saving=false;if(!saved&&form.isConnected){button.disabled=false;button.textContent='Confirm receipt';}}
+      finally{delete form.dataset.saving;saving=false;if(!saved&&form.isConnected){button.disabled=false;button.textContent='Confirm receipt';}}
     };
   }
 
@@ -3466,6 +3580,7 @@ Keep this file somewhere secure.
   }
 
   function bindReports() {
+    const panel=document.getElementById('reportAdvanced');if(panel)panel.ontoggle=()=>{if(panel.isConnected)work.advanced=panel.open};
     const ids=[['reportPeriod','period'],['reportUser','user'],['reportFrom','from'],['reportTo','to']];
     ids.forEach(([id,key])=>{const el=document.getElementById(id); if(el) el.onchange=()=>{S.report[key]=el.value; render();};});
     const reportItem=document.getElementById('reportItem');
@@ -4307,9 +4422,19 @@ Keep this file somewhere secure.
       ${type!=='ADJUST'?`<label>Reason / reference (optional)</label><input id="reason" placeholder="Delivery, job, damaged, etc.">`:''}
       <label>Notes (optional)</label><textarea id="notes" rows="2"></textarea>
       <div id="stockActionMessage" class="notice compact" hidden></div>
-      <div class="actions"><button class="btn" id="confirmStockActionBtn" type="submit">Confirm ${title.toLowerCase()}</button></div></form>`;
+      <label class="ack-check"><input type="checkbox" id="scanNext" ${work.repeat||S.page==='scan'?'checked':''}> Scan next item after saving</label>
+      <div class="actions"><button class="btn" id="confirmStockActionBtn"  type="submit">Confirm ${title.toLowerCase()}</button></div></form>`;
   }
 
+  function rememberStorage(item,location,bin){
+    const exact=findPosition(location,bin,activeLocations());
+    if(exact&&item)work.positions.set(item.id,exact.id);
+  }
+  function preferredStorage(item){
+    if(itemDefaultPosition(item)?.active)return item;
+    const id=work.positions.get(item.id);
+    return id&&activeLocations().some(l=>l.id===id)?{...item,default_location_id:id}:item;
+  }
   function openStockAction(item,type,positionId=null) {
     if((type==='USE'||type==='MOVE')&&!itemPositions(item.id).length){setNotice('There is no positive stock to remove or move.','error');closeModal();render();return;}
     if(!locationNames().length){setNotice('Add a location before recording stock.','error');closeModal();render();return;}
@@ -4325,7 +4450,7 @@ Keep this file somewhere secure.
     }
     if(type==='ADD'||type==='MOVE') {
       bindBinRefSuggestions('toLocationName','toBinRef','toBinList',activeLocations(),null,false,itemDefaultPosition(item));
-      applyItemDefaultDestination(item,'toLocationName','toBinRef');
+      applyItemDefaultDestination(preferredStorage(item),'toLocationName','toBinRef');
     }
     if(type==='MOVE'){
       const from=document.getElementById('fromLocationName'),fromBin=document.getElementById('fromBinRef'),to=document.getElementById('toLocationName'),toBin=document.getElementById('toBinRef');
@@ -4373,6 +4498,16 @@ Keep this file somewhere secure.
       formMessage.className=`notice compact ${type==='error'?'error':'success'}`;
       formMessage.textContent=message;
     };
+    const scanNext=document.getElementById('scanNext');
+    const finishStock=()=>{
+      if(!form.isConnected||S.profile?.id!==opOwner)return;
+      work.repeat=scanNext.checked;
+      if((type==='ADD'||type==='MOVE')&&!S.offline)rememberStorage(item,document.getElementById('toLocationName').value,document.getElementById('toBinRef').value);
+      const target=work.repeat?'scan':S.page==='scan'?'dashboard':S.page;
+      if(target!==S.page)navigatePage(target,{replace:true,keepItemFilters:true,confirmed:true});
+      else {closeModal();render()}
+    };
+    const opOwner=S.profile?.id;
     const actionTitle={ADD:'add stock',USE:'use / remove stock',MOVE:'move stock',ADJUST:'adjust stock'}[type]||'stock action';
     const setBusy=busy=>{
       if(!submitBtn)return;
@@ -4431,9 +4566,8 @@ Keep this file somewhere secure.
 
         if(S.offline||!navigator.onLine){
           queueStockOperation(op);
-          closeModal();
           setNotice(`${item.name}: ${type.toLowerCase()} saved offline and will sync automatically.`);
-          render();
+          finishStock();
           return;
         }
 
@@ -4443,16 +4577,14 @@ Keep this file somewhere secure.
             const grace=S.pendingSafetyGrace;S.pendingSafetyGrace=null;
             try{await consumeSafetyFinalWarning(item.id,grace.stateKey,grace.snapshot,quantity);}catch(e){console.warn('Could not record final Safety Bridge warning use',e);}
           }
-          try{await loadData();}catch(err){closeModal();setNotice('Stock action recorded. Refresh the inventory before making another change.','error');render();return;}
-          closeModal();
+          try{await loadData();}catch(err){setNotice('Stock action recorded. Refresh the inventory before making another change.','error');closeModal();render();return;}
           setNotice(`${item.name}: ${type.toLowerCase()} recorded.`);
-          render();
+          finishStock();
         }catch(err){
           if(isNetworkError(err)){
             queueStockOperation(op);
-            closeModal();
             setNotice(`${item.name}: connection lost — action saved offline for automatic sync.`);
-            render();
+            finishStock();
             return;
           }
           showFormMessage(parseError(err));
@@ -4836,6 +4968,11 @@ Keep this file somewhere secure.
   }
 
   let modalParent=null;
+  function allowExit(modal){
+    if(modal.querySelector?.('#confirmStockActionBtn:disabled,form[data-saving]'))return false;
+    return !modal.dataset.edited||window.confirm('Discard the changes in this form?');
+  }
+  window.addEventListener('beforeunload',e=>{if(document.querySelector('#modalBackdrop[data-edited]')){e.preventDefault();e.returnValue=''}});
   function showModal(html) {
     const old=document.getElementById('modalBackdrop');
     const replacing=!!old;
@@ -4846,6 +4983,7 @@ Keep this file somewhere secure.
     if(nextIsItem&&!old?.querySelector('[data-delivery-list]'))modalParent=null;
     if(old) old.remove();
     const div=document.createElement('div');div.id='modalBackdrop';div.className='modal-backdrop';div.innerHTML=`<div class="modal">${html}</div>`;document.body.appendChild(div);div.onclick=e=>{
+      if((e.target===div||e.target.closest('[data-modal-parent],[data-close]'))&&!allowExit(div))return;
       if(e.target.closest('[data-modal-parent]')){
         const back=modalParent;modalParent=null;
         if(S.safetyGate){const gate=S.safetyGate;S.safetyGate=null;recordSafetyBridgeEvent(gate.itemId,'USE_CANCELLED',gate.snapshot).catch(()=>{});}
@@ -4854,6 +4992,8 @@ Keep this file somewhere secure.
       }else if(e.target===div||e.target.closest('[data-close]'))closeModal();
     };
     if(modalParent){const header=div.querySelector('.modal > header');if(header){const back=document.createElement('button');back.type='button';back.className='btn ghost small';back.dataset.modalParent='true';back.textContent='← Back';header.prepend(back);}}
+    const mark=e=>{if(e.isTrusted&&e.target.closest('form'))div.dataset.edited='1'};
+    div.addEventListener('input',mark);div.addEventListener('change',mark);
     if(!replacing) pushModalHistory();
   }
   function closeModal(fromPopstate=false){
@@ -4880,6 +5020,7 @@ Keep this file somewhere secure.
 
     // If a modal is open, Back closes it first and reveals the page beneath.
     if(document.getElementById('modalBackdrop')){
+      if(!allowExit(document.getElementById('modalBackdrop'))){pushModalHistory();return;}
       closeModal(true);
     }
 
@@ -4887,7 +5028,7 @@ Keep this file somewhere secure.
     if(state?.inventoryTracker){
       // The protected root prevents an installed Android PWA from closing on
       // the first Back press. At root, stay on Dashboard and re-arm the guard.
-      if(state.guard){
+      if(state.guard||(state.owner&&state.owner!==work.owner)){
         S.page='dashboard';
         S.selectedItemId=null;
         render();
@@ -4897,8 +5038,9 @@ Keep this file somewhere secure.
       S.page=state.page||'dashboard';
       if(state.itemFilters)Object.assign(S,state.itemFilters);
       if(state.orderTab)S.orderTab=state.orderTab;
+      work.home=state.home||'';work.orders=state.orderQuery||'';
       S.selectedItemId=null;
-      render();
+      render();restoreY(state.y);
       return;
     }
     // Unexpected external/no-state history: keep the installed app open and

@@ -1,0 +1,23 @@
+name: Inventory workflow checks
+on:
+  push:
+    branches: [review/inventory-navigation-8729]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tests/navigation-bins.test.cjs && npm run test:security-health
+      - run: npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-fund --no-audit playwright@1.56.1
+      - run: NODE_PATH="$RUNNER_TEMP/ui/node_modules" CHROME_PATH="$(which google-chrome)" node tests/daily-stock-browser.cjs
+      - if: always()
+        run: |
+          for url in https://grich295.github.io/inventory-tracker/ https://inventory-tracker.pages.dev/; do echo "$url"; curl -fsSL --max-time 8 "${url}version.json" | grep -m1 '"version"' | cut -c1-60 || true; done
