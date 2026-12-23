@@ -27,3 +27,10 @@ const run=async ms=>{const tasks=timers.splice(0);for(const t of tasks){if(!t.ca
  let release;delayed=new Promise(r=>release=r);const stale=ctx.loadData({tables:['items'],transactions:false});await Promise.resolve();await Promise.resolve();authHandler('SIGNED_OUT',null);release();await stale;assert.equal(S.session,null);assert.equal(S.items.length,0);assert.equal(ctx.window.InventoryReadModelV8729.items(),null);
  console.log('Inventory baseline 20 calls instead of 32–64, repeated auth events 0 calls, stock events 8, preference events 1, camera deferral and account isolation passed');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// A successful stock submission must not be retried after a failed scoped refresh.
+const submission=src.slice(src.indexOf('await sendClientStockOperation(op);',src.indexOf('const finishStock=')),src.indexOf('function openAddLocation'));
+assert.match(submission,/await sendClientStockOperation\(op\);\s*}catch\(err\)/);
+assert.match(submission,/Only a failed submission can enter the offline queue/);
+assert.match(submission,/loadData\(\{tables:\[\.\.\.STOCK_READS,\.\.\.STOCKTAKE_READS\],transactions:true\}\)/);
+assert.equal((submission.match(/await consumeSafetyFinalWarning\(/g)||[]).length,1);
