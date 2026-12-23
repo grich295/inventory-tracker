@@ -81,6 +81,8 @@ export function openSecurityHealth(client,app){
  const close=node('button','Close');close.type='button';
  const recheck=node('button','Recheck issues');recheck.type='button';recheck.disabled=true;
  const body=node('div');
+ let unsubscribeUsage=null;
+ dialog.addEventListener('close',()=>unsubscribeUsage?.(),{once:true});
  dialog.append(heading,status,body,recheck,' ',close);
  close.addEventListener('click',()=>dialog.close());
  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
@@ -124,6 +126,25 @@ export function openSecurityHealth(client,app){
  function render(history,delivery,preference){
   const latest=history[0];
   body.replaceChildren();
+  const efficiency=globalThis.TrackerSupabaseEfficiency;
+  const usage=node('section');usage.append(node('h3','Supabase usage & efficiency'));
+  const pressure=node('p');pressure.setAttribute('role','status');
+  const localStats=node('p');
+  const monthlyStats=node('p');monthlyStats.setAttribute('role','status');
+  const refreshStats=node('button','Refresh local counters');refreshStats.type='button';
+  const renderUsage=()=>{
+   const x=efficiency?.snapshot();
+   pressure.textContent=x?'Request pressure: '+x.level+' · automatic optional-work optimisation active':'Request pressure unavailable';
+   const m=x?.monthly;
+   monthlyStats.textContent=m?('Edge Function attempts · '+m.month+' UTC · '+m.count.toLocaleString('en-GB')+' · local '+m.band.toUpperCase()+' ('+m.scope+').'):'Monthly local count unavailable';
+   monthlyStats.style.color=m?({green:'#34d399',amber:'#fbbf24',red:'#f87171',limit:'#f87171'}[m.band]||''):' ';
+   localStats.textContent=x?x.recent.requests+' API attempts · '+x.recent.failures+' service/network failures · '+x.recent.deferred+' optional operations deferred in the last five minute buckets. '+x.total.requests+' attempts since this tab opened.':'No request counter loaded.';
+  };
+  renderUsage();refreshStats.addEventListener('click',renderUsage);
+  unsubscribeUsage?.();
+  unsubscribeUsage=efficiency?.subscribe(()=>{if(usage.isConnected)renderUsage();});
+  usage.append(pressure,localStats,monthlyStats,refreshStats,node('p','Shared organisation target: below 300,000; amber 300,000; red 400,000; limit 500,000 monthly Edge invocations. This browser count excludes other origins, devices and backend jobs; it is not billing or proof of overall green status. Optional work adapts to the higher of local request pressure and the local Edge band. Writes, alerts and access checks are not throttled.'));
+  body.append(usage);
   renderPreference(preference);
   if(!latest)return;
   const evidence=securityHealthEvidence(history);
@@ -183,6 +204,7 @@ export function openSecurityHealth(client,app){
 
  async function load(run){
   if(recheck.disabled&&run)return;
+  unsubscribeUsage?.();unsubscribeUsage=null;
   recheck.disabled=true;body.replaceChildren();status.textContent=run?'Running core database checks…':'Loading saved checks…';
   try{
    const {data,error}=await client.rpc('tracker_security_health_v1',{p_app:app,p_recheck:run});

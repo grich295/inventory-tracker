@@ -27,6 +27,7 @@
   }
 
   const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.anonKey, {
+    global: globalThis.TrackerSupabaseEfficiency?{fetch:globalThis.TrackerSupabaseEfficiency.wrap(fetch.bind(globalThis))}:{},
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
   });
 
@@ -507,7 +508,7 @@
   }
   async function syncOfflineQueue(){
     if(S.syncingOffline||!navigator.onLine||!S.session)return;
-    const uid=S.session.user.id;let rows=allOfflineQueue(),mine=rows.filter(x=>x.user_id===uid);if(!mine.length){S.offline=false;S.offlineSyncError=null;return;}
+    const uid=S.session.user.id;let rows=allOfflineQueue(),mine=rows.filter(x=>x.user_id===uid);if(!mine.length){try{await loadData();if(uid!==uidNow())return;S.offline=false;S.offlineSyncError=null;startRealtime();render();}catch(e){if(uid!==uidNow())return;S.offline=true;setNotice('Could not reconnect to inventory. Showing previously saved stock.','error');render();}return;}
     S.syncingOffline=true;S.offline=false;S.offlineSyncError=null;render();
     let synced=0;
     for(const op of mine){
@@ -724,145 +725,217 @@
   }
   async function ensureFullTransactions(){
     if(S.fullTransactions||S.fullTransactionsLoading||S.offline||!navigator.onLine)return;
+    const uid=uidNow(),revision=fullHistoryRevision,epoch=readEpoch;
     S.fullTransactionsLoading=true;
     S.fullTransactionsError='';
     if(['reports','history','legacy'].includes(S.page))render();
     try{
-      S.fullTransactions=await fetchAll('transactions','*','occurred_at',false);
+      const rows=await fetchAll('transactions','*','occurred_at',false);
+      if(uid===uidNow()&&epoch===readEpoch&&revision===fullHistoryRevision)S.fullTransactions=rows;
     }catch(e){
-      S.fullTransactionsError=parseError(e);
+      if(uid===uidNow()&&epoch===readEpoch)S.fullTransactionsError=parseError(e);
     }finally{
+      if(uid!==uidNow()||epoch!==readEpoch)return;
       S.fullTransactionsLoading=false;
       if(['reports','history','legacy'].includes(S.page))render();
     }
   }
 
-  async function loadData({transactions=true}={}) {
-    const [profiles,items,locations,balances,itemSuppliers,purchaseOrders,categories,userPrefs,stocktakeSettingsRows,stocktakeTasks,stocktakeItems,safetyBridgeSettingsRows,safetyBridgeLinks,safetyBridgeFeedback] = await Promise.all([
-      fetchAll('profiles','*','display_name',true),
-      fetchAll('items','*','name',true),
-      fetchAll('stock_locations','*','location_name',true),
-      fetchAll('stock_balances','*'),
-      fetchAll('item_suppliers','*','supplier_slot',true),
-      fetchAll('purchase_orders','*','updated_at',false),
-      fetchAll('inventory_categories','*','sort_order',true),
-      fetchAll('user_item_preferences','*','last_viewed_at',false),
-      fetchAll('stocktake_settings','*'),
-      fetchAll('stocktake_tasks','*','created_at',false),
-      fetchAll('stocktake_task_items','*'),
-      fetchAll('safety_bridge_settings','*'),
-      fetchAll('safety_bridge_item_links','*','linked_at',false),
-      fetchAll('safety_bridge_link_feedback','*','decided_at',false)
-    ]);
-    S.profiles=profiles; S.items=items; S.locations=locations; S.balances=balances;
-    S.itemSuppliers=itemSuppliers; S.purchaseOrders=purchaseOrders; S.categories=categories; S.userPrefs=userPrefs;
-    S.categoryModel=null;
-    S.stocktakeSettings=stocktakeSettingsRows[0]||null; S.stocktakeTasks=stocktakeTasks; S.stocktakeItems=stocktakeItems;
-    S.safetyBridgeSettings=safetyBridgeSettingsRows[0]||{enabled:false,safety_tracker_url:'https://grich295.github.io/Safety-tracker/'}; S.safetyBridgeLinks=safetyBridgeLinks||[]; S.safetyBridgeFeedback=safetyBridgeFeedback||[];
-    S.profile=byId(S.profiles,S.session?.user?.id)||S.profile;
-    ensureUiMode();
-    S.watchdogIssues=[];
-    if(canManage()&&navigator.onLine){
-      try{
-        const {data,error}=await sb.rpc('inventory_watchdog_summary_v872');
-        if(!error)S.watchdogIssues=data||[];
-      }catch(_){}
+  // Read collections by their existing RLS-protected queries. Targeted reads
+  // are allowed only after a complete baseline for this authenticated session.
+  const INVENTORY_TABLE_READS=Object.freeze({
+    profiles:['profiles','display_name',true],items:['items','name',true],
+    stock_locations:['locations','location_name',true],stock_balances:['balances'],
+    item_suppliers:['itemSuppliers','supplier_slot',true],purchase_orders:['purchaseOrders','updated_at',false],
+    inventory_categories:['categories','sort_order',true],user_item_preferences:['userPrefs','last_viewed_at',false],
+    stocktake_settings:['stocktakeSettings'],stocktake_tasks:['stocktakeTasks','created_at',false],stocktake_task_items:['stocktakeItems'],
+    safety_bridge_settings:['safetyBridgeSettings'],safety_bridge_item_links:['safetyBridgeLinks','linked_at',false],safety_bridge_link_feedback:['safetyBridgeFeedback','decided_at',false]
+  });
+  const STOCKTAKE_READS=['stocktake_settings','stocktake_tasks','stocktake_task_items'];
+  const STOCK_READS=['items','stock_locations','stock_balances','purchase_orders'];
+  const EVENT_READS=Object.freeze({
+    stock_balances:[...STOCK_READS,...STOCKTAKE_READS,'transactions'],
+    transactions:[...STOCK_READS,...STOCKTAKE_READS,'transactions'],
+    items:['items','inventory_categories','stock_locations','stock_balances','item_suppliers','purchase_orders','safety_bridge_settings','safety_bridge_item_links','safety_bridge_link_feedback'],
+    stock_locations:[...STOCK_READS,...STOCKTAKE_READS],
+    item_suppliers:['items','item_suppliers','purchase_orders'],
+    purchase_orders:[...STOCK_READS,'transactions'],
+    inventory_categories:['items','inventory_categories'],
+    user_item_preferences:['user_item_preferences'],
+    stocktake_tasks:[...STOCKTAKE_READS,...STOCK_READS,'transactions'],
+    stocktake_task_items:[...STOCKTAKE_READS,...STOCK_READS,'transactions']
+  });
+  let readOwner=null,readEpoch=0,readTail=Promise.resolve(),baselineOwner=null,fullHistoryRevision=0,watchdogLastRead=0;
+  const uidNow=()=>S.session?.user?.id||null;
+  function resetInventoryReads(uid){
+    readOwner=uid;readEpoch++;readTail=Promise.resolve();baselineOwner=null;fullHistoryRevision++;watchdogLastRead=0;
+  }
+  function loadData(options={}){
+    const uid=uidNow();if(!uid)return Promise.resolve(false);
+    if(readOwner!==uid)resetInventoryReads(uid);
+    const epoch=readEpoch;
+    const current=()=>uid===uidNow()&&epoch===readEpoch;
+    const job=readTail.catch(()=>{}).then(()=>current()?loadDataNow(options,current,uid):false);
+    readTail=job;return job;
+  }
+  async function loadDataNow({transactions=true,tables=null}={},current,uid){
+    const scoped=Array.isArray(tables)&&baselineOwner===uid&&tables.every(t=>Object.hasOwn(INVENTORY_TABLE_READS,t));
+    const keys=scoped?[...new Set(tables)]:Object.keys(INVENTORY_TABLE_READS);
+    // Recover a complete baseline if a scoped request arrives before sign-in finishes.
+    if(!scoped&&baselineOwner!==uid)transactions=true;
+    const result=await Promise.all(keys.map(async table=>{
+      const [target,orderCol,ascending]=INVENTORY_TABLE_READS[table];
+      return [target,await fetchAll(table,'*',orderCol,ascending)];
+    }));
+    const recent=transactions?await fetchRecentTransactions():null;
+    if(!current())return false;
+    for(const [target,rows] of result){
+      if(target==='stocktakeSettings')S[target]=rows[0]||null;
+      else if(target==='safetyBridgeSettings')S[target]=rows[0]||{enabled:false,safety_tracker_url:'https://grich295.github.io/Safety-tracker/'};
+      else S[target]=rows;
     }
-    if(transactions){
-      S.transactions=await fetchRecentTransactions();
-      S.fullTransactions=null;
-      S.fullTransactionsError='';
+    if(keys.includes('items')||keys.includes('inventory_categories'))S.categoryModel=null;
+    if(keys.includes('profiles')){S.profile=byId(S.profiles,uid)||S.profile;ensureUiMode();}
+    if(transactions){S.transactions=recent;S.fullTransactions=null;S.fullTransactionsError='';fullHistoryRevision++;}
+    if(!scoped||Date.now()-watchdogLastRead>=300000){
+      if(!scoped)S.watchdogIssues=[];
+      if(canManage()&&navigator.onLine){
+        try{const {data,error}=await sb.rpc('inventory_watchdog_summary_v872');if(current()&&!error){S.watchdogIssues=data||[];watchdogLastRead=Date.now();}}catch(_){}
+      }
     }
-    S.offline=false; S.offlineSyncError=null; S.liveRefreshPending=false; saveOfflineSnapshot();
+    if(!current())return false;
+    if(!scoped&&transactions)baselineOwner=uid;
+    S.offline=false;if(!scoped)S.offlineSyncError=null;saveOfflineSnapshot();return true;
   }
 
+  const variantFields=['id','parent_item_id','variant_label','item_code','qr_value','name','category','container_size_litres','unit_cost','reorder_level','default_location_id','primary_photo_path','is_chemical','risk_rating','acknowledgement_required','active','created_by'];
+  const variantReadAvailable=()=>!!uidNow()&&S.profile?.id===uidNow()&&(baselineOwner===uidNow()||S.offline);
+  window.InventoryReadModelV8729={
+    owner:uidNow,
+    items:()=>variantReadAvailable()?S.items.map(row=>Object.fromEntries(variantFields.map(k=>[k,row[k]]))):null,
+    balances:ids=>variantReadAvailable()?S.balances.filter(row=>ids.includes(row.item_id)).map(row=>({item_id:row.item_id,quantity:row.quantity})):null
+  };
 
-  async function stopRealtime() {
+  const pendingLiveTables=new Set();
+  let liveBusy=null;
+  function liveBlocked(){return S.page==='scan'||S.cameraStream||S.scanBusy||document.getElementById('modalBackdrop')||document.querySelector('[data-stocktake-item]');}
+  async function stopRealtime(){
     if(S.liveTimer){clearTimeout(S.liveTimer);S.liveTimer=null;}
-    if(S.liveChannel){try{await sb.removeChannel(S.liveChannel);}catch(_){}S.liveChannel=null;}
+    pendingLiveTables.clear();S.liveRefreshPending=false;liveBusy=null;
+    const channel=S.liveChannel;S.liveChannel=null;
+    if(channel){try{await sb.removeChannel(channel);}catch(_){}}
   }
-
-  function queueLiveRefresh() {
-    clearTimeout(S.liveTimer);
-    // Do not run a full multi-table reload while the camera decoder is active
-    // or while a stock-action modal is being submitted. On iPhone this can
-    // compete with camera/canvas work and was a major source of scan lag/freezes.
-    if(S.page==='scan'||S.cameraStream||S.scanBusy||document.getElementById('modalBackdrop')||document.querySelector('[data-stocktake-item]')){
-      S.liveRefreshPending=true;
-      return;
-    }
-    S.liveRefreshPending=false;
+  function eventRefreshOptions(events){
+    // A profile/access change or an unknown event always gets the full refresh.
+    if(events.some(t=>!Object.hasOwn(EVENT_READS,t)))return {};
+    const all=[...new Set(events.flatMap(t=>EVENT_READS[t]))];
+    return {tables:all.filter(t=>t!=='transactions'),transactions:all.includes('transactions')};
+  }
+  function queueLiveRefresh(table){
+    if(typeof table==='string')pendingLiveTables.add(table);
+    else if(!pendingLiveTables.size)pendingLiveTables.add('*');
+    S.liveRefreshPending=true;
+    clearTimeout(S.liveTimer);S.liveTimer=null;
+    if(!S.session||S.offline||!navigator.onLine||liveBlocked()||liveBusy)return;
+    // Coalesce preference-only events under load. Any stock, role, or unknown
+    // event immediately restores the ordinary 350ms schedule.
+    const usage=globalThis.TrackerSupabaseEfficiency;
+    const preferenceOnly=pendingLiveTables.size===1&&pendingLiveTables.has('user_item_preferences');
+    const delay=preferenceOnly&&usage?usage.optionalInterval(350,1400):350;
+    if(delay>350)usage.noteDeferred();
     S.liveTimer=setTimeout(async()=>{
-      if(!S.session)return;
+      S.liveTimer=null;
+      if(!S.session||S.offline||!navigator.onLine||liveBlocked()||liveBusy)return;
+      const uid=uidNow(),epoch=readEpoch,events=[...pendingLiveTables];pendingLiveTables.clear();
+      if(!events.length)return;
+      const busy={};liveBusy=busy;let succeeded=false;
       try{
-        await loadData();
+        const ok=await loadData(eventRefreshOptions(events));
+        if(!ok||uid!==uidNow()||epoch!==readEpoch)return;
         if(S.profile?.active===false){await sb.auth.signOut();return;}
-        if(S.page!=='scan' && !document.getElementById('modalBackdrop')) render();
-      }catch(e){console.warn('Live refresh failed',e);}
-    },350);
+        succeeded=true;if(!liveBlocked())render();
+      }catch(e){
+        if(uid===uidNow()&&epoch===readEpoch){
+          // Preserve pending work for the next event or foreground/navigation retry.
+          events.forEach(t=>pendingLiveTables.add(t));console.warn('Live refresh failed',e);
+        }
+      }finally{
+        if(liveBusy!==busy)return;liveBusy=null;S.liveRefreshPending=pendingLiveTables.size>0;
+        // New events received during a successful query are never discarded.
+        if(succeeded&&S.liveRefreshPending&&uid===uidNow()&&epoch===readEpoch)flushLiveRefreshSoon();
+      }
+    },delay);
   }
   function flushLiveRefreshSoon(){
-    if(!S.liveRefreshPending||!S.session||S.offline||!navigator.onLine)return;
-    if(S.page==='scan'||S.cameraStream||S.scanBusy||document.getElementById('modalBackdrop')||document.querySelector('[data-stocktake-item]'))return;
+    if(!S.liveRefreshPending||!S.session||S.offline||!navigator.onLine||liveBlocked()||liveBusy)return;
     setTimeout(()=>{if(S.liveRefreshPending)queueLiveRefresh()},60);
   }
-
-  function startRealtime() {
+  function startRealtime(){
     if(S.liveChannel||!S.session||S.offline||!navigator.onLine)return;
+    const uid=uidNow(),epoch=readEpoch;
     let c=sb.channel('inventory-live');
     for(const table of ['stock_balances','transactions','items','stock_locations','profiles','item_suppliers','purchase_orders','inventory_categories','user_item_preferences','stocktake_tasks','stocktake_task_items']){
-      c=c.on('postgres_changes',{event:'*',schema:'public',table},queueLiveRefresh);
+      c=c.on('postgres_changes',{event:'*',schema:'public',table},()=>{if(uid===uidNow()&&epoch===readEpoch)queueLiveRefresh(table)});
     }
-    S.liveChannel=c.subscribe();
+    let subscribed=false;
+    S.liveChannel=c.subscribe(status=>{
+      if(uid!==uidNow()||epoch!==readEpoch)return;
+      if(status==='SUBSCRIBED'){if(subscribed)queueLiveRefresh('*');subscribed=true;}
+    });
   }
 
-  async function bootstrap() {
-    const { data: { session } } = await sb.auth.getSession();
-    S.session = session;
-    const hash = window.location.hash;
-    const qs = window.location.search;
-    S.passwordMode = hash.includes('type=recovery') || hash.includes('type=invite') || qs.includes('type=recovery') || qs.includes('type=invite') || session?.user?.user_metadata?.must_set_password === true;
-    if (S.session) {
-      try {
-        await loadData();
-        if(S.profile?.active===false){ await sb.auth.signOut(); return; }
-        try{ await sb.rpc('ensure_stocktake_task',{p_force:false}); await loadData({transactions:false}); }catch(_){}
-        startRealtime();
-        if(pendingOfflineCount())setTimeout(syncOfflineQueue,250);
-      } catch (e) {
-        if(restoreOfflineSnapshot()){
-          S.offline=true;S.offlineSyncError=null;
-          setNotice(`Offline mode: showing saved inventory from ${fmtDate(S.offlineSnapshotAt)}.`, 'success');
-        }else setNotice(navigator.onLine?parseError(e):'No connection and no saved offline inventory is available on this device.','error');
-      }
-    }
-    applyLaunchPageFromUrl();
-    ensureNavigationHistory();
-    render();
+  let authSerial=0,sessionJob=null,sessionJobOwner='',initialisedOwner=null;
+  function clearInventoryAccount(){
+    void stopRealtime();resetInventoryReads(null);initialisedOwner=null;sessionJob=null;sessionJobOwner='';
+    S.stocktakeDrafts.clear();S.safetyEventsState='idle';S.safetyBridgeEvents=[];S.safetyCatalogue=[];S.safetyCatalogueAttempted=false;
+    S.profile=null;S.uiMode=null;S.uiModeUserId=null;
+    for(const [target] of Object.values(INVENTORY_TABLE_READS))S[target]=['stocktakeSettings','safetyBridgeSettings'].includes(target)?null:[];
+    S.transactions=[];S.fullTransactions=null;S.fullTransactionsLoading=false;S.fullTransactionsError='';S.categoryModel=null;S.watchdogIssues=[];
   }
-
-  sb.auth.onAuthStateChange(async (event, session) => {
-    S.session = session;
-    if (event === 'PASSWORD_RECOVERY' || session?.user?.user_metadata?.must_set_password === true) S.passwordMode = true;
-    if (session) {
-      try {
-        await loadData();
-        if(S.profile?.active===false){ await sb.auth.signOut(); return; }
-        try{ await sb.rpc('ensure_stocktake_task',{p_force:false}); await loadData({transactions:false}); }catch(_){}
-        startRealtime();
+  async function initialiseInventorySession(session,event){
+    const uid=session?.user?.id||null,previous=uidNow();
+    if(uid!==previous)clearInventoryAccount();
+    S.session=session;
+    if(event==='PASSWORD_RECOVERY'||session?.user?.user_metadata?.must_set_password===true)S.passwordMode=true;
+    if(!uid){S.passwordMode=false;applyLaunchPageFromUrl();ensureNavigationHistory();render();return;}
+    if(sessionJob&&sessionJobOwner===uid)return sessionJob;
+    // INITIAL_SESSION and getSession commonly arrive together; a repeated
+    // SIGNED_IN or token rotation for this already loaded account is not a data change.
+    if(initialisedOwner===uid&&!S.offline&&event!=='USER_UPDATED'&&event!=='PASSWORD_RECOVERY'){if(S.passwordMode)render();return;}
+    const job=(async()=>{
+      try{
+        if(!await loadData()||uid!==uidNow())return;
+        if(S.profile?.active===false){await sb.auth.signOut();return;}
+        try{
+          const r=await sb.rpc('ensure_stocktake_task',{p_force:false});
+          if(!r.error&&uid===uidNow())await loadData({transactions:false,tables:STOCKTAKE_READS});
+        }catch(_){}
+        if(uid!==uidNow())return;initialisedOwner=uid;startRealtime();
         if(pendingOfflineCount())setTimeout(syncOfflineQueue,250);
-      } catch (e) {
-        if(restoreOfflineSnapshot()){S.offline=true;S.notice={message:`Offline mode: showing saved inventory from ${fmtDate(S.offlineSnapshotAt)}.`,type:'success'};}
-        else S.notice = {message:parseError(e),type:'error'};
+      }catch(e){
+        if(uid!==uidNow())return;
+        if(restoreOfflineSnapshot()){S.offline=true;S.offlineSyncError=null;S.notice={message:`Offline mode: showing saved inventory from ${fmtDate(S.offlineSnapshotAt)}.`,type:'success'};}
+        else S.notice={message:parseError(e),type:'error'};
       }
-    } else {
-      stopRealtime();
-      S.stocktakeDrafts.clear();S.safetyEventsState='idle';S.safetyBridgeEvents=[];S.safetyCatalogue=[];S.safetyCatalogueAttempted=false;
-      S.profile = null; S.uiMode=null; S.uiModeUserId=null; S.profiles=[]; S.items=[]; S.locations=[]; S.balances=[]; S.transactions=[]; S.fullTransactions=null; S.fullTransactionsLoading=false; S.fullTransactionsError='';
-    }
-    applyLaunchPageFromUrl();
-    ensureNavigationHistory();
-    render();
+      if(uid!==uidNow())return;
+      applyLaunchPageFromUrl();ensureNavigationHistory();render();
+    })();
+    sessionJob=job;sessionJobOwner=uid;
+    try{await job;}finally{if(sessionJob===job){sessionJob=null;sessionJobOwner='';}}
+  }
+  async function bootstrap(){
+    const serial=authSerial,{data:{session}}=await sb.auth.getSession();
+    if(serial!==authSerial)return;
+    const hash=window.location.hash,qs=window.location.search;
+    S.passwordMode=hash.includes('type=recovery')||hash.includes('type=invite')||qs.includes('type=recovery')||qs.includes('type=invite')||session?.user?.user_metadata?.must_set_password===true;
+    await initialiseInventorySession(session,'INITIAL_SESSION');
+  }
+  sb.auth.onAuthStateChange((event,session)=>{
+    const serial=++authSerial;
+    const uid=session?.user?.id||null;if(uid!==uidNow()){clearInventoryAccount();S.passwordMode=false;}S.session=session;
+    if(event==='PASSWORD_RECOVERY'||session?.user?.user_metadata?.must_set_password===true)S.passwordMode=true;
+    // Do not await Supabase requests inside the auth callback's auth lock.
+    setTimeout(()=>{if(serial===authSerial)void initialiseInventorySession(session,event);},0);
   });
 
   function render() {
@@ -2300,11 +2373,11 @@
       document.querySelectorAll('[data-stocktake-item]').forEach(input=>input.addEventListener('input',()=>{const row=rows.find(r=>r.id===input.dataset.stocktakeItem);if(row)S.stocktakeDrafts.set(stocktakeDraftKey(row),input.value);}));
     }
     if(liveTask&&!S.stocktakeRefreshBusy){
-      S.stocktakeRefreshBusy=true;
+      S.stocktakeRefreshBusy=true;const checkOwner=uidNow();
       sb.rpc('refresh_stocktake_task_positions_v868',{p_task_id:liveTask.id}).then(async({data,error})=>{
-        if(error){console.warn('Stocktake live-position refresh failed',error);return}
+        if(checkOwner!==uidNow())return;if(error){console.warn('Stocktake live-position refresh failed',error);return}
         if(Number(data||0)>0){
-          await loadData({transactions:false});
+          await loadData({transactions:false,tables:STOCKTAKE_READS});
           setNotice('Stocktake positions refreshed to the current exact location/bin.');
           render();
         }
@@ -2342,11 +2415,11 @@
     };
     document.querySelectorAll('[data-reassign-task]').forEach(sel=>sel.onchange=async()=>{
       const {error}=await sb.from('stocktake_tasks').update({assigned_user_id:sel.value}).eq('id',sel.dataset.reassignTask);
-      if(error){setNotice(parseError(error),'error');render();return;}await loadData({transactions:false});setNotice('Stocktake reassigned.');render();
+      if(error){setNotice(parseError(error),'error');render();return;}await loadData({transactions:false,tables:STOCKTAKE_READS});setNotice('Stocktake reassigned.');render();
     });
     const settings=document.getElementById('stocktakeSettingsForm'); if(settings)settings.onsubmit=async e=>{
       e.preventDefault();const row={enabled:document.getElementById('stocktakeEnabled').value==='true',interval_days:Math.round(num(document.getElementById('stocktakeInterval').value)),item_count:Math.round(num(document.getElementById('stocktakeCount').value)),due_days:Math.round(num(document.getElementById('stocktakeDueDays').value)),updated_at:new Date().toISOString()};
-      const {error}=await sb.from('stocktake_settings').update(row).eq('singleton',true);if(error){setNotice(parseError(error),'error');render();return;}await loadData({transactions:false});setNotice('Stocktake settings saved.');render();
+      const {error}=await sb.from('stocktake_settings').update(row).eq('singleton',true);if(error){setNotice(parseError(error),'error');render();return;}await loadData({transactions:false,tables:STOCKTAKE_READS});setNotice('Stocktake settings saved.');render();
     };
     const generate=document.getElementById('generateStocktakeNow'); if(generate)generate.onclick=async()=>{
       try{let {error}=await sb.from('stocktake_settings').update({next_task_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq('singleton',true);if(error)throw error;({error}=await sb.rpc('ensure_stocktake_task',{p_force:true}));if(error)throw error;await loadData({transactions:false});setNotice('Stocktake task created if no other task is open.');render();}catch(e){setNotice(parseError(e),'error');render();}
@@ -3179,6 +3252,7 @@ Keep this file somewhere secure.
       if(S.cameraStream) void stopScanner();
       return;
     }
+    flushLiveRefreshSoon();
     if(S.page==='scan' && !S.cameraStream && document.getElementById('qrVideo')){
       setTimeout(()=>{if(S.page==='scan'&&!document.hidden&&!S.cameraStream)void startQrScanner()},180);
     }
@@ -4587,7 +4661,7 @@ Keep this file somewhere secure.
           const grace=S.pendingSafetyGrace;S.pendingSafetyGrace=null;
           try{await consumeSafetyFinalWarning(item.id,grace.stateKey,grace.snapshot,quantity);}catch(e){console.warn('Could not record final Safety Bridge warning use',e);}
         }
-        try{await loadData();}catch(err){setNotice('Stock action recorded. Refresh the inventory before making another change.','error');closeModal();render();return;}
+        try{await loadData({tables:[...STOCK_READS,...STOCKTAKE_READS],transactions:true});}catch(err){setNotice('Stock action recorded. Refresh the inventory before making another change.','error');closeModal();render();return;}
         setNotice(`${item.name}: ${type.toLowerCase()} recorded.`);
         finishStock();
       }catch(err){
@@ -4689,7 +4763,7 @@ Keep this file somewhere secure.
           const {error}=await sb.from('item_suppliers').upsert(row,{onConflict:'item_id,supplier_slot'});
           if(error)throw error;
         }
-        await loadData({transactions:false});closeModal();setNotice('Suppliers updated.');render();
+        await loadData({transactions:false,tables:['items','item_suppliers','purchase_orders']});closeModal();setNotice('Suppliers updated.');render();
       }catch(err){setNotice(parseError(err),'error');}
     };
   }

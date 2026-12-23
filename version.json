@@ -1,6 +1,6 @@
 {
   "version": "8.7.29",
-  "build_id": "v8729-stock-workflows",
+  "build_id": "v8729-integrated-20261223",
   "clean": true,
-  "notes": "Grouped navigation, Home search, quick stock actions, repeat scanning, delivery filters and protected edits."
+  "notes": "Navigation, stock actions and deliveries; scoped reads, deduplicated authentication and local Supabase request pressure controls."
 }
