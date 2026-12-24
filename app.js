@@ -1710,13 +1710,6 @@
       .sort((a,b)=>(a.kind===b.kind?b.suggestion.percent-a.suggestion.percent:(a.kind==='uncategorised'?-1:1))||a.item.name.localeCompare(b.item.name));
   }
 
-  // '1' means since midnight today; other values count back that many days.
-  function addedWithin(item,days,now=new Date()) {
-    if(!days) return true;
-    const from=days==='1'?new Date(now.getFullYear(),now.getMonth(),now.getDate()):new Date(now.getTime()-Number(days)*86400000);
-    return new Date(item.created_at)>=from;
-  }
-
   function filteredItems(filters=S) {
     const q=filters.search.toLowerCase().trim();
     return S.items.filter(i=>filters.showArchived?!i.active:i.active).filter(i=>{
@@ -1732,6 +1725,13 @@
       const positionText=itemPositions(i.id).map(b=>locationLabel(byId(S.locations,b.location_id))).join(' ');
       return [i.name,i.item_code,i.qr_value,i.category,positionText].join(' ').toLowerCase().includes(q);
     });
+  }
+
+  // '1' means since midnight today; other values count back that many days.
+  function addedWithin(item,days,now=new Date()) {
+    if(!days) return true;
+    const from=days==='1'?new Date(now.getFullYear(),now.getMonth(),now.getDate()):new Date(now.getTime()-Number(days)*86400000);
+    return new Date(item.created_at)>=from;
   }
 
   function itemsHtml() {

@@ -1,6 +1,6 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const s=fs.readFileSync('inventory-tracker/app.js','utf8');
-const code=s.slice(s.indexOf("  // '1' means since midnight"),s.indexOf('  function filteredItems'));
+const code=s.slice(s.indexOf("  // '1' means since midnight"),s.indexOf('  function itemsHtml()'));
 const ctx={};vm.createContext(ctx);vm.runInContext(code,ctx);
 const now=new Date(2026,11,24,10,0),at=(d,h)=>({created_at:new Date(2026,11,d,h).toISOString()});
 const run=(i,days)=>ctx.addedWithin(i,days,now);
