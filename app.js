@@ -1,4 +1,4 @@
-/* Inventory Tracker v8.7.37 CLEAN - local photo search suggestions. */
+/* Inventory Tracker v8.7.38 CLEAN - local photo search suggestions. */
 (() => {
   'use strict';
 
@@ -7,7 +7,7 @@
   const LIVE_APP_URL = 'https://grich295.github.io/inventory-tracker/';
   const configured = cfg.supabaseUrl && cfg.anonKey && !cfg.supabaseUrl.includes('YOUR_PROJECT') && !cfg.anonKey.includes('YOUR_SUPABASE');
   const IOS_SCANNER = /iP(?:hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.37';
+  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.38';
 
   if (!configured || !window.supabase) {
     app.innerHTML = `
@@ -915,9 +915,26 @@
     });
   }
 
+  // The saved offline copy holds stock and staff details, so it goes when nobody is signed in.
+  // Stock actions still waiting to send are kept separately and are not touched.
+  function forgetSavedCopy(event){
+    try{
+      const stillStored=Object.keys(localStorage).some(k=>/^sb-.*-auth-token$/.test(k));
+      if(event==='SIGNED_OUT'||!stillStored){localStorage.removeItem(offlineSnapshotKey);S.offlineSnapshotAt=null;}
+    }catch(_){}
+  }
+  async function signOutOfInventory(){
+    const waiting=currentOfflineQueue().length;
+    if(waiting&&!confirm(`${waiting} stock action${waiting===1?' is':'s are'} still waiting to send. ${waiting===1?'It stays':'They stay'} on this phone and will send next time you sign in. Sign out?`))return;
+    photoSearchCache.clear();photoSearchOwner='';
+    const {error}=await sb.auth.signOut();
+    if(error){setNotice('Not signed out. Connect to the internet and try again.','error');render();}
+  }
+
   let authSerial=0,sessionJob=null,sessionJobOwner='',initialisedOwner=null;
   function clearInventoryAccount(){
     void stopRealtime();resetInventoryReads(null);initialisedOwner=null;sessionJob=null;sessionJobOwner='';
+    S.picked?.clear();S.noMinDrafts?.clear();S.noLocDrafts?.clear();
     S.stocktakeDrafts.clear();S.safetyEventsState='idle';S.safetyBridgeEvents=[];S.safetyCatalogue=[];S.safetyCatalogueAttempted=false;
     S.profile=null;S.uiMode=null;S.uiModeUserId=null;
     for(const [target] of Object.values(INVENTORY_TABLE_READS))S[target]=['stocktakeSettings','safetyBridgeSettings'].includes(target)?null:[];
@@ -963,6 +980,7 @@
   }
   sb.auth.onAuthStateChange((event,session)=>{
     const serial=++authSerial;
+    if(!session)forgetSavedCopy(event);
     const uid=session?.user?.id||null;if(uid!==uidNow()){clearInventoryAccount();S.passwordMode=false;}S.session=session;
     if(event==='PASSWORD_RECOVERY'||session?.user?.user_metadata?.must_set_password===true)S.passwordMode=true;
     // Do not await Supabase requests inside the auth callback's auth lock.
@@ -1077,7 +1095,7 @@
   }
 
   function bindShell() {
-    document.getElementById('logoutBtn').onclick = () => {photoSearchCache.clear();photoSearchOwner='';sb.auth.signOut();};
+    document.getElementById('logoutBtn').onclick = () => void signOutOfInventory();
     const modeBtn=document.getElementById('viewModeBtn');if(modeBtn)modeBtn.onclick=toggleAdminUserMode;
     document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => navigatePage(b.dataset.page,{keepItemFilters:b.dataset.page==='items'}));
     const health=document.getElementById('adminSecurityHealth');if(health&&canAdmin())health.onclick=()=>void import('./security-health.js').then(module=>module.openSecurityHealth(sb,'inventory')).catch(e=>setNotice(parseError(e),'error'));

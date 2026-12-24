@@ -1,3 +1,7 @@
+## v8.7.38 · Sign-out clears saved data
+
+Signing out removes the offline copy of stock and staff details. Stock actions waiting to send are kept, with a warning. The service worker no longer stores database, login or function replies, and the new cache name drops earlier ones. No database change. Test: `tests/sign-out.test.cjs`.
+
 ## v8.7.37 · Tick items for labels
 
 Managers and admins get a tick box beside each stock item. **Labels file** then holds only the ticked items (ticks stay while searching); with none ticked it holds what is on screen. No database change. Test: `tests/tick-items.test.cjs`.

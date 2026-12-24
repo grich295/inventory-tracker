@@ -1,6 +1,6 @@
 {
-  "version": "8.7.37",
-  "build_id": "v8737-tick-items",
+  "version": "8.7.38",
+  "build_id": "v8738-signout",
   "clean": true,
-  "notes": "Tick items on the Stock screen to put just those in the labels file."
+  "notes": "Signing out removes the saved stock and staff copy from the phone."
 }

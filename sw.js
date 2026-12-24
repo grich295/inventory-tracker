@@ -1,4 +1,4 @@
-const CACHE='inventory-tracker-v8-7-37-tick-items';
+const CACHE='inventory-tracker-v8-7-38-signout';
 const CORE=[
   './',
   './index.html',
@@ -57,6 +57,9 @@ async function localFallback(request,url){
 self.addEventListener('fetch',event=>{
   if(event.request.method!=='GET')return;
   const url=new URL(event.request.url);
+
+  // Database, login and server replies are never kept on the phone.
+  if(/^\/(rest|auth|functions)\/v1\//.test(url.pathname))return;
 
   if(event.request.mode==='navigate'){
     event.respondWith((async()=>{
