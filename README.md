@@ -1,3 +1,7 @@
+## v8.7.31 · Order suggestions and usage graph
+
+Suggested Orders now also include items at or below their reorder level (enough whole units to get above it, after On Order). The order quantity is beside the item name. The 12-month graph draws the item highlighted and selected above it. No database change. Test: `tests/order-suggestions.test.cjs`.
+
 ## v8.7.30 · Offline queue no longer blocks
 
 A rejected offline action now holds back only later actions for the same item; other items still sync. Review shows the reason and a **Remove this action** button (online only). Actions saved while a sync is running are kept. The rejection message and alert are no longer cleared by the reload that follows a sync. No database change. Test: `tests/offline-queue.test.cjs`.

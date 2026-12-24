@@ -1,6 +1,6 @@
 {
-  "version": "8.7.30",
-  "build_id": "v8730-offline-queue",
+  "version": "8.7.31",
+  "build_id": "v8731-orders-graph",
   "clean": true,
-  "notes": "A rejected offline stock action no longer blocks the rest; it can be removed from Review."
+  "notes": "Order suggestions include items at or below reorder level; usage graph shows the selected item."
 }

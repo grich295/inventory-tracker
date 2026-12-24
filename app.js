@@ -1,4 +1,4 @@
-/* Inventory Tracker v8.7.30 CLEAN - local photo search suggestions. */
+/* Inventory Tracker v8.7.31 CLEAN - local photo search suggestions. */
 (() => {
   'use strict';
 
@@ -7,7 +7,7 @@
   const LIVE_APP_URL = 'https://grich295.github.io/inventory-tracker/';
   const configured = cfg.supabaseUrl && cfg.anonKey && !cfg.supabaseUrl.includes('YOUR_PROJECT') && !cfg.anonKey.includes('YOUR_SUPABASE');
   const IOS_SCANNER = /iP(?:hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.30';
+  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.31';
 
   if (!configured || !window.supabase) {
     app.innerHTML = `
@@ -1335,6 +1335,7 @@
           <h3>Orders and suppliers</h3>
           <ul>
             <li>Suggested Orders use actual <strong>Use</strong> transactions from the previous 3 completed months.</li>
+            <li>Items at or below their reorder level are also suggested, with enough to get above it.</li>
             <li>Current stock and stock already On Order are subtracted.</li>
             <li>Managers/Admins can create, edit and close purchase orders.</li>
             <li>Use supplier details against each item so ordering is quicker and consistent.</li>
@@ -1780,7 +1781,11 @@
       const onOrder=itemOnOrder(i.id);
       const requested=itemRequested(i.id);
       // Requested is not stock on order; it is shown separately to avoid duplicate requests.
-      const suggested=Math.max(0,Math.ceil(Math.max(0,avg-current-onOrder)-1e-9));
+      const forUsage=Math.max(0,Math.ceil(Math.max(0,avg-current-onOrder)-1e-9));
+      // Low stock means at or below the reorder level: suggest enough whole units to get above it.
+      const level=num(i.reorder_level),held=current+onOrder;
+      const forLevel=level>0&&held<=level?Math.floor(level-held+1e-9)+1:0;
+      const suggested=Math.max(forUsage,forLevel);
       const coverage=avg>0?(current+onOrder)/avg:null;
       return {item:i,monthly,visibleUsage,used3,avg,current,onOrder,requested,suggested,coverage,supplier:preferredSupplier(i.id)};
     }).sort((a,b)=>b.suggested-a.suggested||b.avg-a.avg||a.item.name.localeCompare(b.item.name));
@@ -1884,20 +1889,20 @@
 
     const rows=all.map(r=>`<tr class="${r.suggested>0?'order-needed':'order-ok'}">
       <td data-item="${r.item.id}">${esc(r.item.name)}</td>
-      <td>${qty(r.visibleUsage[0])}</td><td>${qty(r.visibleUsage[1])}</td><td>${qty(r.visibleUsage[2])}</td>
-      <td>${qty(r.avg)}</td><td>${qty(r.current)}</td><td>${r.requested>0?`<strong>${qty(r.requested)}</strong>`:'—'}</td><td>${r.onOrder>0?`<strong>${qty(r.onOrder)}</strong>`:'—'}</td>
       <td><strong>${r.suggested>0?qty(r.suggested):'—'}</strong></td>
-      <td>${esc(r.supplier?.supplier_name||'—')}</td>
+      <td>${qty(r.current)}</td><td>${num(r.item.reorder_level)>0?qty(r.item.reorder_level):'—'}</td><td>${r.onOrder>0?`<strong>${qty(r.onOrder)}</strong>`:'—'}</td><td>${r.requested>0?`<strong>${qty(r.requested)}</strong>`:'—'}</td>
       <td>${canManage()&&(r.requested>0||r.suggested>0)?`<div class="actions">${r.requested>0?`<button class="btn small secondary" data-order-tab="requested">View request</button>`:`<button class="btn small secondary" data-request-item="${r.item.id}">Requested</button>`}<button class="btn small" data-create-order="${r.item.id}">Mark ordered</button></div>`:'—'}</td>
+      <td>${esc(r.supplier?.supplier_name||'—')}</td>
+      <td>${qty(r.visibleUsage[0])}</td><td>${qty(r.visibleUsage[1])}</td><td>${qty(r.visibleUsage[2])}</td><td>${qty(r.avg)}</td>
     </tr>`).join('');
 
     return `<div class="card"><h2>Orders</h2>
-      <p class="muted">Suggested quantities use actual <strong>USE</strong> transactions from the previous 3 completed months. Existing stock and anything already <strong>On Order</strong> are subtracted. <strong>Requested</strong> is shown separately and does not count as a supplier order.</p>
+      <p class="muted">Suggested quantities use actual <strong>USE</strong> transactions from the previous 3 completed months. Existing stock and anything already <strong>On Order</strong> are subtracted. Items at or below their <strong>reorder level</strong> are also suggested, with enough to get above it. <strong>Requested</strong> is shown separately and does not count as a supplier order.</p>
       ${tabs}
       <div class="actions"><button class="btn secondary" id="exportOrdersCsv">Download CSV</button><button class="btn" id="exportOrdersExcel">Download Excel</button></div>
     </div>
     <div class="grid cards" style="margin-top:1rem"><div class="card"><div class="muted">Items needing order</div><div class="stat">${needs.length}</div></div><div class="card"><div class="muted">Suggested units</div><div class="stat">${qty(totalSuggested)}</div></div><div class="card"><div class="muted">Requested (not ordered)</div><div class="stat">${qty(requestedUnits)}</div></div><div class="card"><div class="muted">Already on order</div><div class="stat">${qty(outstandingUnits)}</div></div><div class="card"><div class="muted">Usage period</div><div style="font-weight:800;margin-top:.45rem">${esc(months.map(m=>m.label).join(' · '))}</div></div></div>
-    <div class="card" style="margin-top:1rem"><h3>Suggested orders</h3><p class="muted">MTD means month to date. Tap an item to open it. Admins/managers can record a request first, then confirm it as ordered. Requested quantities are not included in On Order.</p><div class="table-wrap"><table><thead><tr><th>Item</th><th>${esc(months[0].label)}</th><th>${esc(months[1].label)}</th><th>${esc(months[2].label)}</th><th>Avg / completed month</th><th>In stock</th><th>Requested</th><th>On order</th><th>Suggested</th><th>Supplier</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="11">No active items.</td></tr>'}</tbody></table></div></div>`;
+    <div class="card" style="margin-top:1rem"><h3>Suggested orders</h3><p class="muted">MTD means month to date. Tap an item to open it. Admins/managers can record a request first, then confirm it as ordered. Requested quantities are not included in On Order.</p><div class="table-wrap"><table><thead><tr><th>Item</th><th>To order</th><th>In stock</th><th>Reorder at</th><th>On order</th><th>Requested</th><th></th><th>Supplier</th><th>${esc(months[0].label)}</th><th>${esc(months[1].label)}</th><th>${esc(months[2].label)}</th><th>Avg / completed month</th></tr></thead><tbody>${rows||'<tr><td colspan="11">No active items.</td></tr>'}</tbody></table></div></div>`;
   }
 
   function reportTransactions() {
@@ -1938,7 +1943,7 @@
     const summary=[...totals.entries()].map(([id,q])=>({id,q,name:itemName(id)})).sort((a,b)=>b.q-a.q);
     const totalUsage=list.reduce((a,t)=>a+num(t.quantity),0);
     const reportName=S.report.period==='month'?'This month':S.report.period==='all'?'All time':'Custom dates';
-    const activeItems=S.items.filter(i=>i.active).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
+    const activeItems=S.items.filter(i=>i.active||i.id===(S.report.graphItem||S.report.item)||list.some(t=>t.item_id===i.id)).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
     const graphSelected=S.report.graphItem || S.report.item || summary[0]?.id || '';
 
     const userActivity=new Map();
@@ -1964,7 +1969,7 @@
       <div class="actions"><button class="btn secondary" id="exportReport">Usage CSV</button><button class="btn" id="exportReportExcel">Usage Excel</button><button class="btn ghost" id="exportActivity">Activity CSV</button><button class="btn ghost" id="exportActivityExcel">Activity Excel</button></div>
     </div>
     <div class="grid cards" style="margin-top:1rem"><div class="card"><div class="muted">${esc(reportName)} usage</div><div class="stat">${qty(totalUsage)}</div></div><div class="card"><div class="muted">Usage transactions</div><div class="stat">${list.length}</div></div><div class="card"><div class="muted">Different items used</div><div class="stat">${summary.length}</div></div><div class="card"><div class="muted">All stock actions</div><div class="stat">${activity.length}</div></div></div>
-    <div class="split" style="margin-top:1rem"><div class="card"><h3>Usage by item</h3><p class="muted">Tap an item below to show it on the 12-month graph.</p><div class="table-wrap usage-item-table"><table><thead><tr><th>Item</th><th>Used</th></tr></thead><tbody>${summary.map(x=>`<tr class="graph-item-row ${graphSelected===x.id?'selected':''}" data-graph-item="${x.id}" tabindex="0" role="button" aria-label="Show ${esc(x.name)} on 12-month usage graph"><td>${esc(x.name)}</td><td>${qty(x.q)}</td></tr>`).join('')||'<tr><td colspan="2">No usage in this period.</td></tr>'}</tbody></table></div></div><div class="card"><h3>12-month usage trend</h3><div class="graph-item-picker"><label for="graphItem">Graph item</label><select id="graphItem"><option value="">Select an item…</option>${activeItems.map(i=>`<option value="${i.id}" ${graphSelected===i.id?'selected':''}>${esc(i.name)}</option>`).join('')}</select></div><p class="muted graph-help">Choose an item here, or tap an item in the usage table.</p><canvas id="trendChart" height="250"></canvas></div></div>
+    <div class="split" style="margin-top:1rem"><div class="card"><h3>Usage by item</h3><p class="muted">Tap an item below to show it on the 12-month graph.</p><div class="table-wrap usage-item-table"><table><thead><tr><th>Item</th><th>Used</th></tr></thead><tbody>${summary.map(x=>`<tr class="graph-item-row ${graphSelected===x.id?'selected':''}" data-graph-item="${x.id}" tabindex="0" role="button" aria-label="Show ${esc(x.name)} on 12-month usage graph"><td>${esc(x.name)}</td><td>${qty(x.q)}</td></tr>`).join('')||'<tr><td colspan="2">No usage in this period.</td></tr>'}</tbody></table></div></div><div class="card"><h3>12-month usage trend</h3><div class="graph-item-picker"><label for="graphItem">Graph item</label><select id="graphItem"><option value="">Select an item…</option>${activeItems.map(i=>`<option value="${i.id}" ${graphSelected===i.id?'selected':''}>${esc(i.name)}</option>`).join('')}</select></div><p class="muted graph-help">Choose an item here, or tap an item in the usage table.</p><canvas data-item="${esc(graphSelected)}" id="trendChart" height="250"></canvas></div></div>
     <div class="card" style="margin-top:1rem"><h3>Who added, used, moved or adjusted stock</h3><div class="table-wrap"><table><thead><tr><th>User</th><th>Added</th><th>Used</th><th>Moved</th><th>Adjusted</th><th>Actions</th></tr></thead><tbody>${activityRows||'<tr><td colspan="6">No activity in this period.</td></tr>'}</tbody></table></div></div>
     <div class="card" style="margin-top:1rem"><h3>Detailed usage</h3>${transactionTable(list)}</div>`;
   }
@@ -3705,7 +3710,7 @@ Keep this file somewhere secure.
 
   function drawTrendChart() {
     const canvas=document.getElementById('trendChart'); if(!canvas || !window.Chart) return;
-    const selected=S.report.graphItem || S.report.item || (reportTransactions()[0]?.item_id || '');
+    const selected=canvas.dataset.item;
     if(!selected) return;
     const now=new Date(); const labels=[], vals=[];
     for(let k=11;k>=0;k--) {
