@@ -1,3 +1,7 @@
+## v8.7.37 · Tick items for labels
+
+Managers and admins get a tick box beside each stock item. **Labels file** then holds only the ticked items (ticks stay while searching); with none ticked it holds what is on screen. No database change. Test: `tests/tick-items.test.cjs`.
+
 ## v8.7.36 · Newly added items
 
 Stock has a date filter: added today, in the last 7 days or 30 days. Use it before **Labels file** to label new items only. No database change. Test: `tests/added-filter.test.cjs`.

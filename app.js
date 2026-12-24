@@ -1,4 +1,4 @@
-/* Inventory Tracker v8.7.36 CLEAN - local photo search suggestions. */
+/* Inventory Tracker v8.7.37 CLEAN - local photo search suggestions. */
 (() => {
   'use strict';
 
@@ -7,7 +7,7 @@
   const LIVE_APP_URL = 'https://grich295.github.io/inventory-tracker/';
   const configured = cfg.supabaseUrl && cfg.anonKey && !cfg.supabaseUrl.includes('YOUR_PROJECT') && !cfg.anonKey.includes('YOUR_SUPABASE');
   const IOS_SCANNER = /iP(?:hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.36';
+  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.37';
 
   if (!configured || !window.supabase) {
     app.innerHTML = `
@@ -77,6 +77,7 @@
     noLocFilter: false,
     noLocDrafts: new Map(),
     addedDays: '',
+    picked: new Set(),
     categoryModel: null,
     selectedItemId: null,
     showArchived: false,
@@ -122,7 +123,7 @@
     const owner=S.session?.user?.id?S.session.user.id+'|'+effectiveRole():'';
     if(work.owner===owner)return;
     if(work.owner){
-      Object.assign(S,{search:'',positionFilter:'',locationFilter:'',categoryFilter:'',showArchived:false,lowStockFilter:false,noMinFilter:false,noLocFilter:false,addedDays:'',selectedItemId:null,orderTab:'suggested'});
+      Object.assign(S,{search:'',positionFilter:'',locationFilter:'',categoryFilter:'',showArchived:false,lowStockFilter:false,noMinFilter:false,noLocFilter:false,addedDays:'',selectedItemId:null,orderTab:'suggested'});S.picked.clear();
       document.getElementById('modalBackdrop')?.remove();modalParent=null;
     }
     Object.assign(work,{owner,home:'',orders:'',repeat:false,advanced:false});work.positions.clear();
@@ -1348,7 +1349,7 @@
             <li>Items at or below their reorder level are also suggested, with enough to get above it.</li>
             <li>To set missing minimum quantities, open Stock and tap <strong>No minimum set</strong>. Type a number beside each item and tap Save.</li>
             <li>To give items a home, open Stock and tap <strong>No location</strong>. Choose a location and bin beside each item and tap Save. No stock is moved.</li>
-            <li>For label printer apps, filter the Stock list (for example by location) and tap <strong>Labels file</strong>. It downloads name, code, location, bin and QR value for the items shown. For new items only, choose <strong>Added today</strong> first.</li>
+            <li>For label printer apps, filter the Stock list (for example by location) and tap <strong>Labels file</strong>. It downloads name, code, location, bin and QR value for the items shown. For new items only, choose <strong>Added today</strong> first. To pick particular items, tick the box beside each one; the file then holds only the ticked items.</li>
             <li>Current stock and stock already On Order are subtracted.</li>
             <li>Managers/Admins can create, edit and close purchase orders.</li>
             <li>Use supplier details against each item so ordering is quicker and consistent.</li>
@@ -1737,13 +1738,28 @@
   function itemsHtml() {
     const filtered=filteredItems();
     const reviewCount=canManage()?categoryReviewRows().length:0;
-    return `${(S.search||S.categoryFilter||S.locationFilter||S.inStockOnly||S.lowStockFilter||S.noMinFilter||S.noLocFilter||S.addedDays||S.positionFilter)?'<button class="btn ghost small" id="resetStockFilters">Clear all filters</button>':''}${S.inStockOnly?'<div class="notice">In stock only</div>':''}${(S.lowStockFilter||S.positionFilter)?`<div class="notice"><strong>${S.lowStockFilter?"Low-stock items":esc(locationLabel(byId(S.locations,S.positionFilter)))}</strong> <button class="btn ghost small" id="clearItemDrilldown">Clear filter</button></div>`:""}<div class="toolbar"><button class="btn secondary" data-photo-search>Find item by photo</button><input id="itemSearch" value="${esc(S.search)}" placeholder="Search item, code, location or bin"><select id="itemLocationFilter" aria-label="Stock location"><option value="">All locations</option>${locationNames().map(name=>`<option value="${esc(name)}" ${S.locationFilter===name?'selected':''}>${esc(name)}</option>`).join('')}</select><select id="categoryFilter"><option value="">All categories</option>${categoryNames().map(c=>`<option value="${esc(c)}" ${S.categoryFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select><select id="addedFilter" aria-label="Date added"><option value="">Added any time</option>${[['1','Added today'],['7','Added in last 7 days'],['30','Added in last 30 days']].map(([v,t])=>`<option value="${v}" ${S.addedDays===v?'selected':''}>${t}</option>`).join('')}</select>${canManage()?`<button class="btn" id="addItemBtn">Add new item</button><button class="btn ${reviewCount?'warn':'ghost'}" id="categoryReviewBtn">Category Review${reviewCount?` (${reviewCount})`:' ✓'}</button>`:''}${canAdmin()?`<button class="btn ghost" id="toggleArchivedBtn">${S.showArchived?'Active items':'Archived items'}</button><button class="btn ghost" id="manageCategoriesBtn">Categories</button><button class="btn ghost" id="labelsFileBtn">Labels file</button><button class="btn ${S.noMinFilter?'':'ghost'}" id="noMinBtn">${S.noMinFilter?'Show all items':`No minimum set (${noMinCount()})`}</button><button class="btn ${S.noLocFilter?'':'ghost'}" id="noLocBtn">${S.noLocFilter?'Show all items':`No location (${noLocCount()})`}</button>`:''}</div>
+    return `${(S.search||S.categoryFilter||S.locationFilter||S.inStockOnly||S.lowStockFilter||S.noMinFilter||S.noLocFilter||S.addedDays||S.positionFilter)?'<button class="btn ghost small" id="resetStockFilters">Clear all filters</button>':''}${S.inStockOnly?'<div class="notice">In stock only</div>':''}${(S.lowStockFilter||S.positionFilter)?`<div class="notice"><strong>${S.lowStockFilter?"Low-stock items":esc(locationLabel(byId(S.locations,S.positionFilter)))}</strong> <button class="btn ghost small" id="clearItemDrilldown">Clear filter</button></div>`:""}<div class="toolbar"><button class="btn secondary" data-photo-search>Find item by photo</button><input id="itemSearch" value="${esc(S.search)}" placeholder="Search item, code, location or bin"><select id="itemLocationFilter" aria-label="Stock location"><option value="">All locations</option>${locationNames().map(name=>`<option value="${esc(name)}" ${S.locationFilter===name?'selected':''}>${esc(name)}</option>`).join('')}</select><select id="categoryFilter"><option value="">All categories</option>${categoryNames().map(c=>`<option value="${esc(c)}" ${S.categoryFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select><select id="addedFilter" aria-label="Date added"><option value="">Added any time</option>${[['1','Added today'],['7','Added in last 7 days'],['30','Added in last 30 days']].map(([v,t])=>`<option value="${v}" ${S.addedDays===v?'selected':''}>${t}</option>`).join('')}</select>${canManage()?`<button class="btn" id="addItemBtn">Add new item</button><button class="btn ${reviewCount?'warn':'ghost'}" id="categoryReviewBtn">Category Review${reviewCount?` (${reviewCount})`:' ✓'}</button>`:''}${canAdmin()?`<button class="btn ghost" id="toggleArchivedBtn">${S.showArchived?'Active items':'Archived items'}</button><button class="btn ghost" id="manageCategoriesBtn">Categories</button><button class="btn ghost" id="labelsFileBtn">${labelsButtonText()}</button><button class="btn ghost" id="clearPicksBtn" ${pickedItems().length?'':'hidden'}>Clear ticks</button><button class="btn ${S.noMinFilter?'':'ghost'}" id="noMinBtn">${S.noMinFilter?'Show all items':`No minimum set (${noMinCount()})`}</button><button class="btn ${S.noLocFilter?'':'ghost'}" id="noLocBtn">${S.noLocFilter?'Show all items':`No location (${noLocCount()})`}</button>`:''}</div>
       <div id="itemCount" class="muted" style="margin-bottom:.6rem">${filtered.length} item${filtered.length===1?'':'s'}</div>
       <div id="itemList" class="item-list">${filtered.map(itemRow()).join('') || '<div class="card">No matching items.</div>'}</div>`;
   }
 
-  // One row per item on screen, for importing into a label printer app.
-  function labelFileRows(items=filteredItems()) {
+  // Ticked items go in the labels file even after the search or filters change.
+  function pickRow(i) {
+    return `<div class="pick-row" style="display:flex;gap:6px;align-items:stretch"><label style="display:flex;align-items:center;margin:0;padding:0 6px;cursor:pointer"><input type="checkbox" data-pick="${esc(i.id)}" ${S.picked.has(i.id)?'checked':''} aria-label="Tick ${esc(i.name)} for labels" style="width:26px;height:26px;margin:0"></label><div style="flex:1;min-width:0">${stockRow(i)}</div></div>`;
+  }
+  const pickedItems = () => S.items.filter(i=>i.active&&S.picked.has(i.id));
+  const labelsButtonText = () => pickedItems().length?`Labels file (${pickedItems().length} ticked)`:'Labels file';
+  function paintPicks() {
+    const file=document.getElementById('labelsFileBtn'), clear=document.getElementById('clearPicksBtn');
+    if(file) file.textContent=labelsButtonText();
+    if(clear) clear.hidden=!pickedItems().length;
+  }
+  function bindPickRows(root) {
+    root.querySelectorAll('[data-pick]').forEach(box=>box.onchange=()=>{box.checked?S.picked.add(box.dataset.pick):S.picked.delete(box.dataset.pick);paintPicks();});
+  }
+
+  // One row per ticked item, or per item on screen if none is ticked.
+  function labelFileRows(items=pickedItems().length?pickedItems():filteredItems()) {
     const rows=[['Name','Item code','Location','Bin','QR value']];
     items.forEach(i=>{
       const inFilter=l=>l&&(!S.locationFilter||l.location_name===S.locationFilter)&&(!S.positionFilter||l.id===S.positionFilter);
@@ -1764,7 +1780,7 @@
   // A location means stock held somewhere, or a default storage place.
   const hasLocation = i => itemPositions(i.id).length>0||!!i.default_location_id;
   const noLocCount = () => S.items.filter(i=>i.active&&!hasLocation(i)).length;
-  const itemRow = () => S.noMinFilter?noMinRow:S.noLocFilter?noLocRow:stockRow;
+  const itemRow = () => S.noMinFilter?noMinRow:S.noLocFilter?noLocRow:canManage()&&!S.showArchived?pickRow:stockRow;
   function noLocRow(i) {
     const id=esc(i.id);
     return `<form class="card" data-loc-form="${id}" style="margin-bottom:.6rem">
@@ -1844,7 +1860,7 @@
     if(count) count.textContent=`${filtered.length} item${filtered.length===1?'':'s'}`;
     if(list) {
       list.innerHTML=filtered.map(itemRow()).join('') || '<div class="card">No matching items.</div>';
-      bindNoMinRows(list);bindNoLocRows(list);
+      bindNoMinRows(list);bindNoLocRows(list);bindPickRows(list);
       list.querySelectorAll('[data-item]').forEach(el=>el.onclick=()=>openItem(el.dataset.item));
       hydrateItemThumbnails(list);
     }
@@ -3431,7 +3447,8 @@ Keep this file somewhere secure.
     const archived=document.getElementById('toggleArchivedBtn'); if(archived) archived.onclick=()=>{S.showArchived=!S.showArchived;S.search='';S.inStockOnly=false;render();};
     const noMin=document.getElementById('noMinBtn'); if(noMin) noMin.onclick=()=>{S.noMinFilter=!S.noMinFilter;S.noLocFilter=false;S.showArchived=false;render();};
     const noLoc=document.getElementById('noLocBtn'); if(noLoc) noLoc.onclick=()=>{S.noLocFilter=!S.noLocFilter;S.noMinFilter=false;S.showArchived=false;render();};
-    bindNoMinRows(document);bindNoLocRows(document);
+    bindNoMinRows(document);bindNoLocRows(document);bindPickRows(document);
+    const clearPicks=document.getElementById('clearPicksBtn'); if(clearPicks) clearPicks.onclick=()=>{S.picked.clear();render();};
     const labels=document.getElementById('labelsFileBtn'); if(labels) labels.onclick=downloadLabelsFile;
     const review=document.getElementById('categoryReviewBtn'); if(review) review.onclick=openCategoryReview;
     const manage=document.getElementById('manageCategoriesBtn'); if(manage) manage.onclick=openCategoryManager;

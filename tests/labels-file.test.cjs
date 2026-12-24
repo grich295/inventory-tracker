@@ -1,6 +1,6 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const s=fs.readFileSync('inventory-tracker/app.js','utf8');
-const code=s.slice(s.indexOf('  // One row per item on screen'),s.indexOf('  // A location means'));
+const code=s.slice(s.indexOf('  // One row per ticked item'),s.indexOf('  // A location means'));
 const locs=[{id:'w1',location_name:'Workshop',bin_code:'A1'},{id:'s1',location_name:'Store',bin_code:'B2'}];
 const items=[{id:'a',name:'Fuse',item_code:'F1',qr_value:'QR-F1',default_location_id:'w1'},{id:'b',name:'Tape',item_code:'T1'}];
 const ctx={S:{locations:locs,locationFilter:'',positionFilter:''},byId:(l,id)=>l.find(x=>x.id===id),effectiveBinCode:l=>l?.bin_code||'',

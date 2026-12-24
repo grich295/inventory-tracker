@@ -1,6 +1,6 @@
 {
-  "version": "8.7.36",
-  "build_id": "v8736-new-items",
+  "version": "8.7.37",
+  "build_id": "v8737-tick-items",
   "clean": true,
-  "notes": "Stock screen can list only newly added items."
+  "notes": "Tick items on the Stock screen to put just those in the labels file."
 }

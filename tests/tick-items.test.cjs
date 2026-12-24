@@ -1,0 +1,11 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const s=fs.readFileSync('inventory-tracker/app.js','utf8');
+const code=s.slice(s.indexOf('  // Ticked items go in the labels file'),s.indexOf('  function downloadLabelsFile'));
+const items=[{id:'a',name:'Fuse',active:true},{id:'b',name:'Tape',active:true},{id:'c',name:'Old',active:false}];
+const ctx={S:{items,picked:new Set(),locationFilter:'',positionFilter:''},filteredItems:()=>[items[0]],itemPositions:()=>[],itemDefaultPosition:()=>null,byId:()=>null,effectiveBinCode:()=>''};
+vm.createContext(ctx);vm.runInContext(code,ctx);
+const names=()=>Array.from(ctx.labelFileRows()).slice(1).map(r=>r[0]);
+assert.deepEqual(names(),['Fuse']);
+ctx.S.picked.add('b');ctx.S.picked.add('c');
+assert.deepEqual(names(),['Tape']);
+console.log('Ticked items alone go in the labels file, even when not on screen.');
