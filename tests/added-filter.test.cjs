@@ -1,0 +1,10 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const s=fs.readFileSync('inventory-tracker/app.js','utf8');
+const code=s.slice(s.indexOf("  // '1' means since midnight"),s.indexOf('  function filteredItems'));
+const ctx={};vm.createContext(ctx);vm.runInContext(code,ctx);
+const now=new Date(2026,11,24,10,0),at=(d,h)=>({created_at:new Date(2026,11,d,h).toISOString()});
+const run=(i,days)=>ctx.addedWithin(i,days,now);
+assert.equal(run(at(24,0),'1'),true);assert.equal(run(at(23,23),'1'),false);
+assert.equal(run(at(18,0),'7'),true);assert.equal(run(at(16,0),'7'),false);
+assert.equal(run(at(1,0),'30'),true);assert.equal(run(at(1,0),''),true);
+console.log('New-item filter picks items by the day they were added.');

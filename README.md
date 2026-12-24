@@ -1,3 +1,7 @@
+## v8.7.36 · Newly added items
+
+Stock has a date filter: added today, in the last 7 days or 30 days. Use it before **Labels file** to label new items only. No database change. Test: `tests/added-filter.test.cjs`.
+
 ## v8.7.35 · Labels file
 
 Stock → **Labels file** (managers and admins) downloads a CSV (Name, Item code, Location, Bin, QR value) for the items currently shown, for import into a label printer app. No database change. Test: `tests/labels-file.test.cjs`.

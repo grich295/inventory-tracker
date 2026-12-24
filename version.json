@@ -1,6 +1,6 @@
 {
-  "version": "8.7.35",
-  "build_id": "v8735-labels-file",
+  "version": "8.7.36",
+  "build_id": "v8736-new-items",
   "clean": true,
-  "notes": "Stock screen downloads a labels file for label printer apps."
+  "notes": "Stock screen can list only newly added items."
 }
