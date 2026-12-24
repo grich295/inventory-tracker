@@ -1,4 +1,4 @@
-const CACHE='inventory-tracker-v8-7-29-integrated-20261223';
+const CACHE='inventory-tracker-v8-7-30-offline-queue';
 const CORE=[
   './',
   './index.html',

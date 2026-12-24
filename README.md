@@ -1,3 +1,7 @@
+## v8.7.30 · Offline queue no longer blocks
+
+A rejected offline action now holds back only later actions for the same item; other items still sync. Review shows the reason and a **Remove this action** button (online only). Actions saved while a sync is running are kept. The rejection message and alert are no longer cleared by the reload that follows a sync. No database change. Test: `tests/offline-queue.test.cjs`.
+
 ## 19 December 2026 · v8.7.29 candidate · Supabase query efficiency
 
 Coalesce initial sign-in and repeat same-account auth events; after the existing stocktake scheduling RPC, reload only its three tables. Route realtime events to known dependent collections; profile/access changes remain full reads. Queue changes during scanning or modal entry, serialize refreshes, reject cross-account responses and reconnect even when there are no pending offline actions. Read-only paint-size and variant display reuses the loaded account data; save and verification paths retain server reads. No changes to notification timing, stock writes, audit history, permissions or Safety Bridge records. Targeted synthetic and existing security checks are required; live query savings and device acceptance remain unmeasured.

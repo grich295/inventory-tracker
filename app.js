@@ -1,4 +1,4 @@
-/* Inventory Tracker v8.7.29 CLEAN - local photo search suggestions. */
+/* Inventory Tracker v8.7.30 CLEAN - local photo search suggestions. */
 (() => {
   'use strict';
 
@@ -7,7 +7,7 @@
   const LIVE_APP_URL = 'https://grich295.github.io/inventory-tracker/';
   const configured = cfg.supabaseUrl && cfg.anonKey && !cfg.supabaseUrl.includes('YOUR_PROJECT') && !cfg.anonKey.includes('YOUR_SUPABASE');
   const IOS_SCANNER = /iP(?:hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.29';
+  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.30';
 
   if (!configured || !window.supabase) {
     app.innerHTML = `
@@ -508,31 +508,55 @@
   }
   async function syncOfflineQueue(){
     if(S.syncingOffline||!navigator.onLine||!S.session)return;
-    const uid=S.session.user.id;let rows=allOfflineQueue(),mine=rows.filter(x=>x.user_id===uid);if(!mine.length){try{await loadData();if(uid!==uidNow())return;S.offline=false;S.offlineSyncError=null;startRealtime();render();}catch(e){if(uid!==uidNow())return;S.offline=true;setNotice('Could not reconnect to inventory. Showing previously saved stock.','error');render();}return;}
+    const uid=S.session.user.id;if(!allOfflineQueue().some(x=>x.user_id===uid)){try{await loadData();if(uid!==uidNow())return;S.offline=false;S.offlineSyncError=null;startRealtime();render();}catch(e){if(uid!==uidNow())return;S.offline=true;setNotice('Could not reconnect to inventory. Showing previously saved stock.','error');render();}return;}
     S.syncingOffline=true;S.offline=false;S.offlineSyncError=null;render();
-    let synced=0;
-    for(const op of mine){
+    let synced=0,failure='',rejected=0;
+    // Always re-read the stored queue: an action saved while this sync is running must not be overwritten.
+    // A rejected action holds back later actions for the same item (their order matters), not other items.
+    const tried=new Set(),heldItems=new Set();
+    while(uid===uidNow()){
+      const op=allOfflineQueue().find(x=>x.user_id===uid&&!tried.has(x.id));
+      if(!op)break;
+      tried.add(op.id);
+      if(heldItems.has(op.item_id))continue;
       try{
-        await sendClientStockOperation(op);rows=rows.filter(x=>x.id!==op.id);saveOfflineQueue(rows);synced++;
+        await sendClientStockOperation(op);saveOfflineQueue(allOfflineQueue().filter(x=>x.id!==op.id));synced++;
       }catch(e){
-        if(isNetworkError(e)){S.offline=true;S.offlineSyncError='Connection was lost during sync.';break;}
-        op.last_error=parseError(e);rows=rows.map(x=>x.id===op.id?op:x);saveOfflineQueue(rows);S.offlineSyncError=`Sync stopped: ${parseError(e)}`;break;
+        if(isNetworkError(e)){S.offline=true;failure='Connection was lost during sync.';break;}
+        heldItems.add(op.item_id);rejected++;
+        const message=parseError(e);
+        saveOfflineQueue(allOfflineQueue().map(x=>x.id===op.id?{...x,last_error:message}:x));
+        failure=`${rejected} action${rejected===1?' was':'s were'} rejected: ${message} Open Review to remove ${rejected===1?'it':'them'}.`;
       }
     }
     try{if(navigator.onLine){await loadData();S.offline=false;startRealtime();}}catch(e){if(restoreOfflineSnapshot())S.offline=true;}
     S.syncingOffline=false;
+    S.offlineSyncError=failure||null;
     if(S.offlineSyncError&&navigator.onLine){
       void recordInventoryClientAlert('OFFLINE_SYNC_FAILED',S.offlineSyncError,{pending:currentOfflineQueue().length});
     }else if(!S.offlineSyncError&&navigator.onLine){
       void resolveInventoryClientAlert('OFFLINE_SYNC_FAILED');
     }
     if(synced&&!S.offlineSyncError)setNotice(`${synced} offline stock action${synced===1?'':'s'} synced.`);
+    else if(failure)setNotice(failure,'error');
     render();
   }
   function showOfflineQueue(){
     const rows=currentOfflineQueue();
-    showModal(`<header><div><h2>Pending offline stock actions</h2><div class="muted">These are kept on this device until they are accepted by Supabase.</div></div><button class="close" data-close>×</button></header>${rows.length?`<div class="item-list">${rows.map(op=>`<div class="item-row"><div><strong>${esc(itemName(op.item_id))}</strong><div class="muted">${esc(op.type)} · ${op.type==='ADJUST'?`new count ${qty(op.new_quantity)}`:qty(op.quantity)} · ${esc(op.from_location_name||op.to_location_name||'')}</div>${op.last_error?`<div class="notice error compact">${esc(op.last_error)}</div>`:''}</div><span class="badge warn">Pending</span></div>`).join('')}</div>`:'<div class="notice success">No pending stock actions.</div>'}<div class="actions">${navigator.onLine&&rows.length?'<button class="btn" id="modalSyncOffline">Sync now</button>':''}<button class="btn ghost" data-close>Close</button></div>`);
+    const canRemove=navigator.onLine&&!S.offline&&!S.syncingOffline,blocked=new Set();
+    const rowNote=op=>{
+      if(op.last_error){blocked.add(op.item_id);return `<div class="notice error compact">${esc(op.last_error)}</div>${canRemove?`<button class="btn danger small" type="button" data-remove-offline="${esc(op.id)}">Remove this action</button>`:''}`;}
+      return blocked.has(op.item_id)?'<div class="muted">Waiting for the rejected action above.</div>':'';
+    };
+    showModal(`<header><div><h2>Pending offline stock actions</h2><div class="muted">These are kept on this device until they are accepted by Supabase.</div></div><button class="close" data-close>×</button></header>${rows.length?`<div class="item-list">${rows.map(op=>`<div class="item-row"><div><strong>${esc(itemName(op.item_id))}</strong><div class="muted">${esc(op.type)} · ${op.type==='ADJUST'?`new count ${qty(op.new_quantity)}`:qty(op.quantity)} · ${esc(op.from_location_name||op.to_location_name||'')}</div>${rowNote(op)}</div><span class="badge warn">Pending</span></div>`).join('')}</div>`:'<div class="notice success">No pending stock actions.</div>'}<div class="actions">${navigator.onLine&&rows.length?'<button class="btn" id="modalSyncOffline">Sync now</button>':''}<button class="btn ghost" data-close>Close</button></div>`);
     const b=document.getElementById('modalSyncOffline');if(b)b.onclick=()=>{closeModal();syncOfflineQueue();};
+    document.querySelectorAll('[data-remove-offline]').forEach(btn=>btn.onclick=()=>{
+      if(!confirm('Remove this action? It will NOT be applied to stock. Check the count afterwards.'))return;
+      const id=btn.dataset.removeOffline,uid=S.session?.user?.id;
+      saveOfflineQueue(allOfflineQueue().filter(x=>!(x.id===id&&x.user_id===uid)));
+      if(!pendingOfflineCount()){S.offlineSyncError=null;void resolveInventoryClientAlert('OFFLINE_SYNC_FAILED');}
+      closeModal();syncOfflineQueue();
+    });
   }
 
   function setNotice(message, type='success') {

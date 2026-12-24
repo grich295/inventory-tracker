@@ -1,6 +1,6 @@
 {
-  "version": "8.7.29",
-  "build_id": "v8729-integrated-20261223",
+  "version": "8.7.30",
+  "build_id": "v8730-offline-queue",
   "clean": true,
-  "notes": "Navigation, stock actions and deliveries; scoped reads, deduplicated authentication and local Supabase request pressure controls."
+  "notes": "A rejected offline stock action no longer blocks the rest; it can be removed from Review."
 }
