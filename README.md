@@ -1,3 +1,7 @@
+## v8.7.32 · Set missing minimum quantities
+
+Stock → **No minimum set** (managers and admins) lists active items with no reorder level, with a number box and Save on each. A typed number survives a background refresh. No database change. Test: `tests/no-minimum.test.cjs`.
+
 ## v8.7.31 · Order suggestions and usage graph
 
 Suggested Orders now also include items at or below their reorder level (enough whole units to get above it, after On Order). The order quantity is beside the item name. The 12-month graph draws the item highlighted and selected above it. No database change. Test: `tests/order-suggestions.test.cjs`.

@@ -1,6 +1,6 @@
 {
-  "version": "8.7.31",
-  "build_id": "v8731-orders-graph",
+  "version": "8.7.32",
+  "build_id": "v8732-no-minimum",
   "clean": true,
-  "notes": "Order suggestions include items at or below reorder level; usage graph shows the selected item."
+  "notes": "Stock screen lists items with no minimum quantity and saves one without opening the item."
 }
