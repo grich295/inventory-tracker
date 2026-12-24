@@ -1,6 +1,6 @@
 {
-  "version": "8.7.32",
-  "build_id": "v8732-no-minimum",
+  "version": "8.7.33",
+  "build_id": "v8733-tidy",
   "clean": true,
-  "notes": "Stock screen lists items with no minimum quantity and saves one without opening the item."
+  "notes": "Suggested orders shows only items needing action; phone alerts have their own Alerts button."
 }

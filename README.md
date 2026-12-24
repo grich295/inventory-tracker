@@ -1,3 +1,7 @@
+## v8.7.33 · Tidier orders and phone alerts
+
+Orders → Suggested lists only items with a suggestion or a request; **Show all items** brings back the rest. Phone alert settings moved from Help to an **Alerts** button in the header. No database change.
+
 ## v8.7.32 · Set missing minimum quantities
 
 Stock → **No minimum set** (managers and admins) lists active items with no reorder level, with a number box and Save on each. A typed number survives a background refresh. No database change. Test: `tests/no-minimum.test.cjs`.

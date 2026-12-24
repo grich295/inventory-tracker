@@ -1,4 +1,4 @@
-/* Inventory Tracker v8.7.32 CLEAN - local photo search suggestions. */
+/* Inventory Tracker v8.7.33 CLEAN - local photo search suggestions. */
 (() => {
   'use strict';
 
@@ -7,7 +7,7 @@
   const LIVE_APP_URL = 'https://grich295.github.io/inventory-tracker/';
   const configured = cfg.supabaseUrl && cfg.anonKey && !cfg.supabaseUrl.includes('YOUR_PROJECT') && !cfg.anonKey.includes('YOUR_SUPABASE');
   const IOS_SCANNER = /iP(?:hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.32';
+  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.33';
 
   if (!configured || !window.supabase) {
     app.innerHTML = `
@@ -65,6 +65,7 @@
     backupStatus: '',
     binSetupLocation: '',
     orderTab: 'suggested',
+    showAllOrderItems: false,
     page: 'dashboard',
     search: '',
     categoryFilter: '',
@@ -156,7 +157,7 @@
     if(!S.session||S.passwordMode)return;
     const requested=new URL(location.href).searchParams.get('page');
     if(!requested)return;
-    const allowed=new Set(['dashboard','scan','items','locations','orders','stocktake','reports','history','help','admin','users','binsetup','safetybridge','legacy','backup']);
+    const allowed=new Set(['dashboard','scan','items','locations','orders','stocktake','reports','history','help','alerts','admin','users','binsetup','safetybridge','legacy','backup']);
     if(!allowed.has(requested))return;
     let page=requested;
     if(effectiveRole()==='staff'){
@@ -1059,7 +1060,7 @@
     }).join('');
     const modeLabel=isAdminUserMode()?'User mode':'Admin';
     return `<div class="shell">
-      <div class="topbar"><div><div class="brand">Inventory Tracker <span class="app-version-badge">v${APP_VERSION}</span></div><div class="userline">${esc(S.profile?.display_name || S.session.user.email)} · ${esc(actualCanAdmin()?modeLabel:roleLabel(effectiveRole()))}</div></div><div class="top-actions"><button class="btn secondary" data-page="help">Help</button>${actualCanAdmin()?`<button class="btn secondary" id="viewModeBtn">${isAdminUserMode()?'Return to Admin':'Switch to User'}</button>`:''}<button class="btn secondary" id="logoutBtn">Sign out</button></div></div>
+      <div class="topbar"><div><div class="brand">Inventory Tracker <span class="app-version-badge">v${APP_VERSION}</span></div><div class="userline">${esc(S.profile?.display_name || S.session.user.email)} · ${esc(actualCanAdmin()?modeLabel:roleLabel(effectiveRole()))}</div></div><div class="top-actions"><button class="btn secondary" data-page="alerts">Alerts</button><button class="btn secondary" data-page="help">Help</button>${actualCanAdmin()?`<button class="btn secondary" id="viewModeBtn">${isAdminUserMode()?'Return to Admin':'Switch to User'}</button>`:''}<button class="btn secondary" id="logoutBtn">Sign out</button></div></div>
       <nav class="nav daily-nav" aria-label="Main">${tabs(groups,true)}</nav>
       ${subnav.length>1?`<nav class="stock-tabs" aria-label="Section">${tabs(subnav,false)}</nav>`:''}
       <main class="content">${noticeHtml()}${offlineStatusHtml()}${content}</main>
@@ -1090,6 +1091,7 @@
     if (S.page==='reports') return reportsHtml();
     if (S.page==='history') return historyHtml();
     if (S.page==='help') return helpHtml();
+    if (S.page==='alerts') return pushAlertsHelpCardHtml();
     if (S.page==='users') return usersHtml();
     if (S.page==='binsetup') return binSetupHtml();
     if (S.page==='safetybridge') return safetyBridgeHtml();
@@ -1115,7 +1117,7 @@
       '<span><strong>'+esc(label)+'</strong><small>'+esc(description)+'</small></span></label>'
     ).join('');
     return '<div class="card help-card">'+
-      '<h3>Phone alerts</h3>'+
+      '<h2>Phone alerts</h2>'+
       '<p class="muted">Your own settings for this phone. Notifications can arrive when the app is closed. Other users and phones are unaffected.</p>'+
       '<div id="pushAlertStatus" class="muted" role="status">Checking this device…</div>'+
       '<div class="actions"><button class="btn secondary" id="pushAlertsBtn" type="button">Phone alerts</button>'+
@@ -1127,7 +1129,7 @@
       '</div>';
   }
 
-  function bindHelp(){
+  function bindPhoneAlerts(){
     const btn=document.getElementById('pushAlertsBtn');
     const test=document.getElementById('pushTestBtn');
     const status=document.getElementById('pushAlertStatus');
@@ -1163,7 +1165,7 @@
       });
     };
     paint();
-    refreshPushStatus().then(()=>{if(S.page==='help')paint();}).catch(()=>{if(S.page==='help')paint();});
+    refreshPushStatus().then(()=>{if(S.page==='alerts')paint();}).catch(()=>{if(S.page==='alerts')paint();});
     btn.onclick=async()=>{
       if(S.pushBusy)return;
       S.pushBusy=true;paint();
@@ -1179,7 +1181,7 @@
           setNotice('Phone alerts enabled. Set individual alerts below.');
         }
       }catch(e){setNotice(parseError(e),'error');}
-      finally{S.pushBusy=false;if(S.page==='help')render();}
+      finally{S.pushBusy=false;if(S.page==='alerts')render();}
     };
     document.querySelectorAll('[data-push-pref]').forEach(el=>{
       el.onchange=async()=>{
@@ -1193,7 +1195,7 @@
         }catch(e){
           el.checked=!desired;
           setNotice(parseError(e),'error');
-        }finally{S.pushBusy=false;if(S.page==='help')render();}
+        }finally{S.pushBusy=false;if(S.page==='alerts')render();}
       };
     });
     if(test)test.onclick=async()=>{
@@ -1201,7 +1203,7 @@
       S.pushBusy=true;paint();
       try{await testInventoryPhoneDisplay();setNotice('Test notification requested on this phone.');}
       catch(e){setNotice(parseError(e),'error');}
-      finally{S.pushBusy=false;if(S.page==='help')render();}
+      finally{S.pushBusy=false;if(S.page==='alerts')render();}
     };
   }
 
@@ -1274,7 +1276,10 @@
           </ul>
           <div class="help-tip">Stock shown offline may be older than the live database until the device reconnects and syncs.</div>
         </div>
-        ${pushAlertsHelpCardHtml()}
+        <div class="card help-card">
+          <h3>Phone alerts</h3>
+          <p>Tap <strong>Alerts</strong> at the top of the screen to turn alerts on for this phone and choose which ones you get.</p>
+        </div>
 
         <div class="card help-card">
           <h3>Stocktake</h3>
@@ -1925,7 +1930,8 @@
         <div class="card" style="margin-top:1rem"><h3>Completed / closed orders</h3><div class="table-wrap"><table><thead><tr><th>Ordered / requested</th><th>Item</th><th>Supplier</th><th>Quantity</th><th>Received qty</th><th>Status</th><th>Order ref</th></tr></thead><tbody>${rows||'<tr><td colspan="7">No completed or cancelled orders yet.</td></tr>'}</tbody></table></div></div>`;
     }
 
-    const rows=all.map(r=>`<tr class="${r.suggested>0?'order-needed':'order-ok'}">
+    const shown=S.showAllOrderItems?all:all.filter(r=>r.suggested>0||r.requested>0);
+    const rows=shown.map(r=>`<tr class="${r.suggested>0?'order-needed':'order-ok'}">
       <td data-item="${r.item.id}">${esc(r.item.name)}</td>
       <td><strong>${r.suggested>0?qty(r.suggested):'—'}</strong></td>
       <td>${qty(r.current)}</td><td>${num(r.item.reorder_level)>0?qty(r.item.reorder_level):'—'}</td><td>${r.onOrder>0?`<strong>${qty(r.onOrder)}</strong>`:'—'}</td><td>${r.requested>0?`<strong>${qty(r.requested)}</strong>`:'—'}</td>
@@ -1940,7 +1946,7 @@
       <div class="actions"><button class="btn secondary" id="exportOrdersCsv">Download CSV</button><button class="btn" id="exportOrdersExcel">Download Excel</button></div>
     </div>
     <div class="grid cards" style="margin-top:1rem"><div class="card"><div class="muted">Items needing order</div><div class="stat">${needs.length}</div></div><div class="card"><div class="muted">Suggested units</div><div class="stat">${qty(totalSuggested)}</div></div><div class="card"><div class="muted">Requested (not ordered)</div><div class="stat">${qty(requestedUnits)}</div></div><div class="card"><div class="muted">Already on order</div><div class="stat">${qty(outstandingUnits)}</div></div><div class="card"><div class="muted">Usage period</div><div style="font-weight:800;margin-top:.45rem">${esc(months.map(m=>m.label).join(' · '))}</div></div></div>
-    <div class="card" style="margin-top:1rem"><h3>Suggested orders</h3><p class="muted">MTD means month to date. Tap an item to open it. Admins/managers can record a request first, then confirm it as ordered. Requested quantities are not included in On Order.</p><div class="table-wrap"><table><thead><tr><th>Item</th><th>To order</th><th>In stock</th><th>Reorder at</th><th>On order</th><th>Requested</th><th></th><th>Supplier</th><th>${esc(months[0].label)}</th><th>${esc(months[1].label)}</th><th>${esc(months[2].label)}</th><th>Avg / completed month</th></tr></thead><tbody>${rows||'<tr><td colspan="11">No active items.</td></tr>'}</tbody></table></div></div>`;
+    <div class="card" style="margin-top:1rem"><h3>Suggested orders</h3><button class="btn ghost small" type="button" id="toggleAllOrderItems">${S.showAllOrderItems?'Show only items to order':`Show all items (${all.length})`}</button><p class="muted">MTD means month to date. Tap an item to open it. Admins/managers can record a request first, then confirm it as ordered. Requested quantities are not included in On Order.</p><div class="table-wrap"><table><thead><tr><th>Item</th><th>To order</th><th>In stock</th><th>Reorder at</th><th>On order</th><th>Requested</th><th></th><th>Supplier</th><th>${esc(months[0].label)}</th><th>${esc(months[1].label)}</th><th>${esc(months[2].label)}</th><th>Avg / completed month</th></tr></thead><tbody>${rows||'<tr><td colspan="12">Nothing needs ordering.</td></tr>'}</tbody></table></div></div>`;
   }
 
   function reportTransactions() {
@@ -2844,7 +2850,7 @@ Keep this file somewhere secure.
     if(S.page==='orders') bindOrders();
     if(S.page==='stocktake') bindStocktake();
     if(S.page==='reports') bindReports();
-    if(S.page==='help') bindHelp();
+    if(S.page==='alerts') bindPhoneAlerts();
     if(S.page==='users') bindUsers();
     if(S.page==='binsetup') bindBinSetup();
     if(S.page==='safetybridge') bindSafetyBridge();
@@ -3365,6 +3371,7 @@ Keep this file somewhere secure.
     bindOrderSearch(app);
     const csv=document.getElementById('exportOrdersCsv'); if(csv) csv.onclick=exportOrdersCSV;
     const xls=document.getElementById('exportOrdersExcel'); if(xls) xls.onclick=exportOrdersExcel;
+    const allItems=document.getElementById('toggleAllOrderItems'); if(allItems) allItems.onclick=()=>{S.showAllOrderItems=!S.showAllOrderItems;render();};
     document.querySelectorAll('[data-order-tab]').forEach(b=>b.onclick=()=>{S.orderTab=b.dataset.orderTab;work.orders='';rememberPage();render();});
     document.querySelectorAll('[data-create-order]').forEach(b=>b.onclick=e=>{e.stopPropagation();openCreateOrder(b.dataset.createOrder,'OPEN');});
     document.querySelectorAll('[data-request-item]').forEach(b=>b.onclick=e=>{e.stopPropagation();openCreateOrder(b.dataset.requestItem,'REQUESTED');});

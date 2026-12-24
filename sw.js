@@ -1,4 +1,4 @@
-const CACHE='inventory-tracker-v8-7-32-no-minimum';
+const CACHE='inventory-tracker-v8-7-33-tidy';
 const CORE=[
   './',
   './index.html',
