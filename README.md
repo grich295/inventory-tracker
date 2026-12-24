@@ -1,3 +1,7 @@
+## v8.7.34 · Set missing locations
+
+Stock → **No location** (managers and admins) lists active items with no stock held anywhere and no default storage, with location and bin pickers and Save on each. It sets default storage only; no stock moves. No database change. Test: `tests/no-location.test.cjs`.
+
 ## v8.7.33 · Tidier orders and phone alerts
 
 Orders → Suggested lists only items with a suggestion or a request; **Show all items** brings back the rest. Phone alert settings moved from Help to an **Alerts** button in the header. No database change.

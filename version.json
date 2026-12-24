@@ -1,6 +1,6 @@
 {
-  "version": "8.7.33",
-  "build_id": "v8733-tidy",
+  "version": "8.7.34",
+  "build_id": "v8734-no-location",
   "clean": true,
-  "notes": "Suggested orders shows only items needing action; phone alerts have their own Alerts button."
+  "notes": "Stock screen lists items with no location and sets one without opening the item."
 }

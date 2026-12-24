@@ -1,4 +1,4 @@
-/* Inventory Tracker v8.7.33 CLEAN - local photo search suggestions. */
+/* Inventory Tracker v8.7.34 CLEAN - local photo search suggestions. */
 (() => {
   'use strict';
 
@@ -7,7 +7,7 @@
   const LIVE_APP_URL = 'https://grich295.github.io/inventory-tracker/';
   const configured = cfg.supabaseUrl && cfg.anonKey && !cfg.supabaseUrl.includes('YOUR_PROJECT') && !cfg.anonKey.includes('YOUR_SUPABASE');
   const IOS_SCANNER = /iP(?:hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.33';
+  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.34';
 
   if (!configured || !window.supabase) {
     app.innerHTML = `
@@ -74,6 +74,8 @@
     lowStockFilter: false,
     noMinFilter: false,
     noMinDrafts: new Map(),
+    noLocFilter: false,
+    noLocDrafts: new Map(),
     categoryModel: null,
     selectedItemId: null,
     showArchived: false,
@@ -119,7 +121,7 @@
     const owner=S.session?.user?.id?S.session.user.id+'|'+effectiveRole():'';
     if(work.owner===owner)return;
     if(work.owner){
-      Object.assign(S,{search:'',positionFilter:'',locationFilter:'',categoryFilter:'',showArchived:false,lowStockFilter:false,noMinFilter:false,selectedItemId:null,orderTab:'suggested'});
+      Object.assign(S,{search:'',positionFilter:'',locationFilter:'',categoryFilter:'',showArchived:false,lowStockFilter:false,noMinFilter:false,noLocFilter:false,selectedItemId:null,orderTab:'suggested'});
       document.getElementById('modalBackdrop')?.remove();modalParent=null;
     }
     Object.assign(work,{owner,home:'',orders:'',repeat:false,advanced:false});work.positions.clear();
@@ -133,7 +135,7 @@
     requestAnimationFrame(()=>{if(S.page===page&&owner===work.owner)window.scrollTo(0,y||0)});
   }
   let suppressNextPopstate = false;
-  const navState = (extra={}) => ({ inventoryTracker:true, page:S.page, owner:work.owner, y:window.scrollY, home:work.home, orderQuery:work.orders, itemFilters:{search:S.search,categoryFilter:S.categoryFilter,locationFilter:S.locationFilter,positionFilter:S.positionFilter,noMinFilter:S.noMinFilter,lowStockFilter:S.lowStockFilter,showArchived:S.showArchived,inStockOnly:!!S.inStockOnly},orderTab:S.orderTab, ...extra });
+  const navState = (extra={}) => ({ inventoryTracker:true, page:S.page, owner:work.owner, y:window.scrollY, home:work.home, orderQuery:work.orders, itemFilters:{search:S.search,categoryFilter:S.categoryFilter,locationFilter:S.locationFilter,positionFilter:S.positionFilter,noMinFilter:S.noMinFilter,noLocFilter:S.noLocFilter,lowStockFilter:S.lowStockFilter,showArchived:S.showArchived,inStockOnly:!!S.inStockOnly},orderTab:S.orderTab, ...extra });
   function ensureNavigationHistory() {
     if(!S.session || S.passwordMode) return;
     const state=history.state;
@@ -185,7 +187,7 @@
       if(history.state?.modal) replace=true;
     }
     if(page==='items'&&!keepItemFilters){
-      S.search='';S.categoryFilter='';S.locationFilter='';S.positionFilter='';S.lowStockFilter=false;S.noMinFilter=false;S.showArchived=false;S.inStockOnly=false;
+      S.search='';S.categoryFilter='';S.locationFilter='';S.positionFilter='';S.lowStockFilter=false;S.noMinFilter=false;S.noLocFilter=false;S.showArchived=false;S.inStockOnly=false;
     }
     S.page=page;
     S.selectedItemId=null;
@@ -1344,6 +1346,7 @@
             <li>Suggested Orders use actual <strong>Use</strong> transactions from the previous 3 completed months.</li>
             <li>Items at or below their reorder level are also suggested, with enough to get above it.</li>
             <li>To set missing minimum quantities, open Stock and tap <strong>No minimum set</strong>. Type a number beside each item and tap Save.</li>
+            <li>To give items a home, open Stock and tap <strong>No location</strong>. Choose a location and bin beside each item and tap Save. No stock is moved.</li>
             <li>Current stock and stock already On Order are subtracted.</li>
             <li>Managers/Admins can create, edit and close purchase orders.</li>
             <li>Use supplier details against each item so ordering is quicker and consistent.</li>
@@ -1533,7 +1536,7 @@
     field.oninput=()=>{work.home=field.value;clearTimeout(field.timer);field.timer=setTimeout(update,125)};
     document.getElementById('homeFind').onsubmit=e=>{
       e.preventDefault();rememberPage();
-      Object.assign(S,{search:field.value,categoryFilter:'',locationFilter:'',positionFilter:'',lowStockFilter:false,noMinFilter:false,inStockOnly:false,showArchived:false});
+      Object.assign(S,{search:field.value,categoryFilter:'',locationFilter:'',positionFilter:'',lowStockFilter:false,noMinFilter:false,noLocFilter:false,inStockOnly:false,showArchived:false});
       navigatePage('items',{keepItemFilters:true});
     };
     update();
@@ -1712,6 +1715,7 @@
       if(filters.lowStockFilter&&!(num(i.reorder_level)>0&&itemTotal(i.id)<=num(i.reorder_level)))return false;
       if(filters.positionFilter&&!itemPositions(i.id).some(b=>b.location_id===filters.positionFilter))return false;
       if(filters.noMinFilter&&num(i.reorder_level)>0)return false;
+      if(filters.noLocFilter&&hasLocation(i))return false;
       if(filters.categoryFilter && String(i.category||'')!==filters.categoryFilter) return false;
       if(filters.locationFilter&&!itemPositions(i.id).some(b=>num(b.quantity)>0&&byId(S.locations,b.location_id)?.location_name===filters.locationFilter))return false;
       if(!q) return true;
@@ -1723,9 +1727,52 @@
   function itemsHtml() {
     const filtered=filteredItems();
     const reviewCount=canManage()?categoryReviewRows().length:0;
-    return `${(S.search||S.categoryFilter||S.locationFilter||S.inStockOnly||S.lowStockFilter||S.noMinFilter||S.positionFilter)?'<button class="btn ghost small" id="resetStockFilters">Clear all filters</button>':''}${S.inStockOnly?'<div class="notice">In stock only</div>':''}${(S.lowStockFilter||S.positionFilter)?`<div class="notice"><strong>${S.lowStockFilter?"Low-stock items":esc(locationLabel(byId(S.locations,S.positionFilter)))}</strong> <button class="btn ghost small" id="clearItemDrilldown">Clear filter</button></div>`:""}<div class="toolbar"><button class="btn secondary" data-photo-search>Find item by photo</button><input id="itemSearch" value="${esc(S.search)}" placeholder="Search item, code, location or bin"><select id="itemLocationFilter" aria-label="Stock location"><option value="">All locations</option>${locationNames().map(name=>`<option value="${esc(name)}" ${S.locationFilter===name?'selected':''}>${esc(name)}</option>`).join('')}</select><select id="categoryFilter"><option value="">All categories</option>${categoryNames().map(c=>`<option value="${esc(c)}" ${S.categoryFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select>${canManage()?`<button class="btn" id="addItemBtn">Add new item</button><button class="btn ${reviewCount?'warn':'ghost'}" id="categoryReviewBtn">Category Review${reviewCount?` (${reviewCount})`:' ✓'}</button>`:''}${canAdmin()?`<button class="btn ghost" id="toggleArchivedBtn">${S.showArchived?'Active items':'Archived items'}</button><button class="btn ghost" id="manageCategoriesBtn">Categories</button><button class="btn ${S.noMinFilter?'':'ghost'}" id="noMinBtn">${S.noMinFilter?'Show all items':`No minimum set (${noMinCount()})`}</button>`:''}</div>
+    return `${(S.search||S.categoryFilter||S.locationFilter||S.inStockOnly||S.lowStockFilter||S.noMinFilter||S.noLocFilter||S.positionFilter)?'<button class="btn ghost small" id="resetStockFilters">Clear all filters</button>':''}${S.inStockOnly?'<div class="notice">In stock only</div>':''}${(S.lowStockFilter||S.positionFilter)?`<div class="notice"><strong>${S.lowStockFilter?"Low-stock items":esc(locationLabel(byId(S.locations,S.positionFilter)))}</strong> <button class="btn ghost small" id="clearItemDrilldown">Clear filter</button></div>`:""}<div class="toolbar"><button class="btn secondary" data-photo-search>Find item by photo</button><input id="itemSearch" value="${esc(S.search)}" placeholder="Search item, code, location or bin"><select id="itemLocationFilter" aria-label="Stock location"><option value="">All locations</option>${locationNames().map(name=>`<option value="${esc(name)}" ${S.locationFilter===name?'selected':''}>${esc(name)}</option>`).join('')}</select><select id="categoryFilter"><option value="">All categories</option>${categoryNames().map(c=>`<option value="${esc(c)}" ${S.categoryFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select>${canManage()?`<button class="btn" id="addItemBtn">Add new item</button><button class="btn ${reviewCount?'warn':'ghost'}" id="categoryReviewBtn">Category Review${reviewCount?` (${reviewCount})`:' ✓'}</button>`:''}${canAdmin()?`<button class="btn ghost" id="toggleArchivedBtn">${S.showArchived?'Active items':'Archived items'}</button><button class="btn ghost" id="manageCategoriesBtn">Categories</button><button class="btn ${S.noMinFilter?'':'ghost'}" id="noMinBtn">${S.noMinFilter?'Show all items':`No minimum set (${noMinCount()})`}</button><button class="btn ${S.noLocFilter?'':'ghost'}" id="noLocBtn">${S.noLocFilter?'Show all items':`No location (${noLocCount()})`}</button>`:''}</div>
       <div id="itemCount" class="muted" style="margin-bottom:.6rem">${filtered.length} item${filtered.length===1?'':'s'}</div>
-      <div id="itemList" class="item-list">${filtered.map(S.noMinFilter?noMinRow:stockRow).join('') || '<div class="card">No matching items.</div>'}</div>`;
+      <div id="itemList" class="item-list">${filtered.map(itemRow()).join('') || '<div class="card">No matching items.</div>'}</div>`;
+  }
+
+  // A location means stock held somewhere, or a default storage place.
+  const hasLocation = i => itemPositions(i.id).length>0||!!i.default_location_id;
+  const noLocCount = () => S.items.filter(i=>i.active&&!hasLocation(i)).length;
+  const itemRow = () => S.noMinFilter?noMinRow:S.noLocFilter?noLocRow:stockRow;
+  function noLocRow(i) {
+    const id=esc(i.id);
+    return `<form class="card" data-loc-form="${id}" style="margin-bottom:.6rem">
+      <div class="item-title" data-item="${id}" role="button" tabindex="0">${esc(i.name)}</div>
+      <div class="muted">${esc(i.item_code||'')}</div>
+      <select id="noLocName-${id}" required aria-label="Location for ${esc(i.name)}" style="margin-top:.5rem"><option value="">Choose location…</option>${locationNameOptions()}</select>
+      <div><input id="noLocBin-${id}" list="noLocList-${id}" placeholder="Bin ref (optional)" aria-label="Bin ref for ${esc(i.name)}" style="margin-top:.5rem"><datalist id="noLocList-${id}"></datalist></div>
+      <button class="btn" type="submit" style="margin-top:.5rem;width:100%">Save</button>
+    </form>`;
+  }
+  function bindNoLocRows(root) {
+    root.querySelectorAll('[data-loc-form]').forEach(form=>{
+      const id=form.dataset.locForm, name=document.getElementById(`noLocName-${id}`), bin=document.getElementById(`noLocBin-${id}`), button=form.querySelector('button[type=submit]');
+      bindBinRefSuggestions(`noLocName-${id}`,`noLocBin-${id}`,`noLocList-${id}`);
+      // Kept so a background refresh does not wipe a half-made choice.
+      const draft=S.noLocDrafts.get(id);
+      if(draft){name.value=draft.name;name.dispatchEvent(new Event('change'));bin.value=draft.bin;const preset=document.getElementById(`noLocBin-${id}Preset`);if(preset&&!preset.hidden){preset.value=bin.value;bin.hidden=true;}}
+      const keep=()=>S.noLocDrafts.set(id,{name:name.value,bin:bin.value});
+      form.addEventListener('input',keep);form.addEventListener('change',keep);
+      form.onsubmit=e=>{e.preventDefault();saveLocation(id,name.value,bin.value,form,button);};
+    });
+  }
+  async function saveLocation(id,locationName,binRef,form,button) {
+    const item=byId(S.items,id);
+    if(!item||!locationName)return;
+    if(S.offline||!navigator.onLine){setNotice('Connect to the internet to save a location.','error');return;}
+    button.disabled=true;
+    try{
+      const position=await ensurePosition(locationName,binRef);
+      const {data,error}=await sb.from('items').update({default_location_id:position,updated_at:new Date().toISOString()}).eq('id',id).select('id').single();
+      if(error||!data)throw error||new Error('Try again.');
+      item.default_location_id=position;
+    }catch(e){button.disabled=false;setNotice(`${item.name}: not saved. ${parseError(e)}`,'error');return;}
+    S.noLocDrafts.delete(id);form.remove();
+    const count=document.getElementById('itemCount'), left=filteredItems().length;
+    if(count) count.textContent=`${left} item${left===1?'':'s'}`;
+    setNotice(`${item.name}: location ${locationName}${normalizeBin(binRef)?` → ${normalizeBin(binRef)}`:''} saved.`);
   }
 
   const noMinCount = () => S.items.filter(i=>i.active&&!(num(i.reorder_level)>0)).length;
@@ -1767,8 +1814,8 @@
     const count=document.getElementById('itemCount'), list=document.getElementById('itemList');
     if(count) count.textContent=`${filtered.length} item${filtered.length===1?'':'s'}`;
     if(list) {
-      list.innerHTML=filtered.map(S.noMinFilter?noMinRow:stockRow).join('') || '<div class="card">No matching items.</div>';
-      bindNoMinRows(list);
+      list.innerHTML=filtered.map(itemRow()).join('') || '<div class="card">No matching items.</div>';
+      bindNoMinRows(list);bindNoLocRows(list);
       list.querySelectorAll('[data-item]').forEach(el=>el.onclick=()=>openItem(el.dataset.item));
       hydrateItemThumbnails(list);
     }
@@ -2824,7 +2871,7 @@ Keep this file somewhere secure.
         rememberPage();
         if(b.dataset.orderTabGo){S.orderTab=b.dataset.orderTabGo;work.orders='';}
         if(b.dataset.monthUsage){Object.assign(S.report,{period:'month',item:'',location:'',bin:'',user:'',graphItem:''})}
-        if(b.dataset.inStock){Object.assign(S,{search:'',categoryFilter:'',locationFilter:'',positionFilter:'',lowStockFilter:false,noMinFilter:false,inStockOnly:true,showArchived:false});return navigatePage('items',{keepItemFilters:true})}
+        if(b.dataset.inStock){Object.assign(S,{search:'',categoryFilter:'',locationFilter:'',positionFilter:'',lowStockFilter:false,noMinFilter:false,noLocFilter:false,inStockOnly:true,showArchived:false});return navigatePage('items',{keepItemFilters:true})}
         if(b.dataset.lowStockGo){Object.assign(S,{search:'',categoryFilter:'',locationFilter:'',positionFilter:'',lowStockFilter:true,inStockOnly:false,showArchived:false});navigatePage('items',{keepItemFilters:true});}
         else navigatePage(b.dataset.go);
       };
@@ -3339,7 +3386,7 @@ Keep this file somewhere secure.
     const matches=field=>active.filter(i=>String(i[field]||'').trim().toLowerCase()===v);
     const exact=matches('qr_value');const codes=exact.length?exact:matches('item_code');const candidates=codes.length?codes:matches('name');
     if(candidates.length===1)return openItem(candidates[0].id);
-    S.search=value; S.categoryFilter='';S.locationFilter='';S.positionFilter='';S.lowStockFilter=false;S.noMinFilter=false;S.showArchived=false;S.inStockOnly=false;
+    S.search=value; S.categoryFilter='';S.locationFilter='';S.positionFilter='';S.lowStockFilter=false;S.noMinFilter=false;S.noLocFilter=false;S.showArchived=false;S.inStockOnly=false;
     setNotice(candidates.length>1?'Multiple exact matches. Select the correct item.':'No exact QR match. Showing manual search results.','error');navigatePage('items',{keepItemFilters:true});
   }
 
@@ -3347,21 +3394,22 @@ Keep this file somewhere secure.
     const reset=document.getElementById('resetStockFilters');if(reset)reset.onclick=()=>navigatePage('items');
     const inp=document.getElementById('itemSearch');
     inp.oninput=()=>{S.search=inp.value; clearTimeout(inp._t); inp._t=setTimeout(()=>{if(inp.isConnected)refreshItemSearchResults()},120);};
-    const clear=document.getElementById('clearItemDrilldown');if(clear)clear.onclick=()=>{S.positionFilter='';S.lowStockFilter=false;S.noMinFilter=false;S.inStockOnly=false;render();};
+    const clear=document.getElementById('clearItemDrilldown');if(clear)clear.onclick=()=>{S.positionFilter='';S.lowStockFilter=false;S.noMinFilter=false;S.noLocFilter=false;S.inStockOnly=false;render();};
     const loc=document.getElementById('itemLocationFilter');if(loc)loc.onchange=()=>{S.locationFilter=loc.value;S.positionFilter='';rememberPage();render();};
     const cat=document.getElementById('categoryFilter'); if(cat) cat.onchange=()=>{S.categoryFilter=cat.value;refreshItemSearchResults();};
     const add=document.getElementById('addItemBtn'); if(add) add.onclick=openAddItem;
     const archived=document.getElementById('toggleArchivedBtn'); if(archived) archived.onclick=()=>{S.showArchived=!S.showArchived;S.search='';S.inStockOnly=false;render();};
-    const noMin=document.getElementById('noMinBtn'); if(noMin) noMin.onclick=()=>{S.noMinFilter=!S.noMinFilter;S.showArchived=false;render();};
-    bindNoMinRows(document);
+    const noMin=document.getElementById('noMinBtn'); if(noMin) noMin.onclick=()=>{S.noMinFilter=!S.noMinFilter;S.noLocFilter=false;S.showArchived=false;render();};
+    const noLoc=document.getElementById('noLocBtn'); if(noLoc) noLoc.onclick=()=>{S.noLocFilter=!S.noLocFilter;S.noMinFilter=false;S.showArchived=false;render();};
+    bindNoMinRows(document);bindNoLocRows(document);
     const review=document.getElementById('categoryReviewBtn'); if(review) review.onclick=openCategoryReview;
     const manage=document.getElementById('manageCategoriesBtn'); if(manage) manage.onclick=openCategoryManager;
     hydrateItemThumbnails(document);
   }
 
   function bindLocations() {
-    document.querySelectorAll('[data-location-stock]').forEach(b=>b.onclick=()=>{S.locationFilter=b.dataset.locationStock;S.search='';S.categoryFilter='';S.positionFilter='';S.lowStockFilter=false;S.noMinFilter=false;S.showArchived=false;S.inStockOnly=false;navigatePage('items',{keepItemFilters:true});});
-    document.querySelectorAll('[data-position-stock]').forEach(b=>b.onclick=()=>{const p=byId(S.locations,b.dataset.positionStock);if(!p)return;Object.assign(S,{positionFilter:p.id,locationFilter:p.location_name,search:'',categoryFilter:'',lowStockFilter:false,noMinFilter:false,inStockOnly:false,showArchived:false});navigatePage('items',{keepItemFilters:true});});
+    document.querySelectorAll('[data-location-stock]').forEach(b=>b.onclick=()=>{S.locationFilter=b.dataset.locationStock;S.search='';S.categoryFilter='';S.positionFilter='';S.lowStockFilter=false;S.noMinFilter=false;S.noLocFilter=false;S.showArchived=false;S.inStockOnly=false;navigatePage('items',{keepItemFilters:true});});
+    document.querySelectorAll('[data-position-stock]').forEach(b=>b.onclick=()=>{const p=byId(S.locations,b.dataset.positionStock);if(!p)return;Object.assign(S,{positionFilter:p.id,locationFilter:p.location_name,search:'',categoryFilter:'',lowStockFilter:false,noMinFilter:false,noLocFilter:false,inStockOnly:false,showArchived:false});navigatePage('items',{keepItemFilters:true});});
     const b=document.getElementById('addLocationBtn'); if(b) b.onclick=openAddLocation;
     document.querySelectorAll('[data-rename-location]').forEach(btn=>btn.onclick=()=>openRenameLocation(btn.dataset.renameLocation));
     document.querySelectorAll('[data-delete-location]').forEach(btn=>btn.onclick=()=>openDeleteLocation(btn.dataset.deleteLocation));
