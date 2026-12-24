@@ -1,4 +1,4 @@
-const CACHE='inventory-tracker-v8-7-34-no-location';
+const CACHE='inventory-tracker-v8-7-35-labels-file';
 const CORE=[
   './',
   './index.html',

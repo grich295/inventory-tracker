@@ -1,6 +1,6 @@
 {
-  "version": "8.7.34",
-  "build_id": "v8734-no-location",
+  "version": "8.7.35",
+  "build_id": "v8735-labels-file",
   "clean": true,
-  "notes": "Stock screen lists items with no location and sets one without opening the item."
+  "notes": "Stock screen downloads a labels file for label printer apps."
 }

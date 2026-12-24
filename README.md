@@ -1,3 +1,7 @@
+## v8.7.35 · Labels file
+
+Stock → **Labels file** (managers and admins) downloads a CSV (Name, Item code, Location, Bin, QR value) for the items currently shown, for import into a label printer app. No database change. Test: `tests/labels-file.test.cjs`.
+
 ## v8.7.34 · Set missing locations
 
 Stock → **No location** (managers and admins) lists active items with no stock held anywhere and no default storage, with location and bin pickers and Save on each. It sets default storage only; no stock moves. No database change. Test: `tests/no-location.test.cjs`.
