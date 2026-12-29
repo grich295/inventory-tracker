@@ -1,6 +1,6 @@
 {
-  "version": "8.7.38",
-  "build_id": "v8738-signout",
+  "version": "8.7.39",
+  "build_id": "v8739-on-order-add",
   "clean": true,
-  "notes": "Signing out removes the saved stock and staff copy from the phone."
+  "notes": "Adding stock for an item on order first asks whether it is a delivery."
 }

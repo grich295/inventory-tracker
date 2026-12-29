@@ -1,4 +1,4 @@
-/* Inventory Tracker v8.7.38 CLEAN - local photo search suggestions. */
+/* Inventory Tracker v8.7.39 CLEAN - local photo search suggestions. */
 (() => {
   'use strict';
 
@@ -7,7 +7,7 @@
   const LIVE_APP_URL = 'https://grich295.github.io/inventory-tracker/';
   const configured = cfg.supabaseUrl && cfg.anonKey && !cfg.supabaseUrl.includes('YOUR_PROJECT') && !cfg.anonKey.includes('YOUR_SUPABASE');
   const IOS_SCANNER = /iP(?:hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.38';
+  const APP_VERSION = window.INVENTORY_BUILD_VERSION || '8.7.39';
 
   if (!configured || !window.supabase) {
     app.innerHTML = `
@@ -4057,7 +4057,25 @@ Keep this file somewhere secure.
     showModal(`<header><div><h2>Final training warning</h2><div class="muted">${esc(item.name)}</div></div><button class="close" data-close>×</button></header><div class="notice error"><strong>Training is due or overdue.</strong> You may take this stock <strong>this time only</strong>. After this Use is recorded, the next attempt will be blocked until the training is completed.</div><div class="safety-gap-list">${list}</div><div class="actions"><button class="btn danger" id="safetyContinueFinal" type="button">I understand — continue this time</button><a class="btn ghost" href="${esc(appUrl)}" target="_blank" rel="noopener">Open Safety Tracker</a><button class="btn ghost" data-close type="button">Cancel</button></div>`);
     document.getElementById('safetyContinueFinal').onclick=async()=>{await recordSafetyBridgeEvent(item.id,'FINAL_WARNING_SHOWN',safetySnapshot(result));S.pendingSafetyGrace={itemId:item.id,stateKey:result.state_key,snapshot:safetySnapshot(result)};openStockAction(item,'USE',positionId);};
   }
+  // Adding stock for an item that is on order usually means a delivery arrived.
+  // Receiving it closes the order; adding it as well would count the stock twice.
+  function showOnOrderBeforeAdd(item,positionId=null){
+    const orders=openOrdersForItem(item.id);
+    const total=orders.reduce((a,o)=>a+orderRemaining(o),0);
+    const cards=orders.map(o=>`<div class="card" style="margin-top:.6rem">
+        <div><strong>${qty(orderRemaining(o))}</strong> from ${esc(o.supplier_name||'Supplier not set')}</div>
+        <div class="muted">Ordered ${esc(fmtShortDate(o.ordered_at||o.requested_at))}${o.expected_date?` · expected ${esc(fmtShortDate(o.expected_date))}`:''}</div>
+        <button class="btn good" type="button" data-onorder-receive="${esc(o.id)}" style="margin-top:.5rem;width:100%">Receive this delivery</button>
+      </div>`).join('');
+    showModal(`<header><div><h2>This item is on order</h2><div class="muted">${esc(item.name)}</div></div><button class="close" data-close>×</button></header>
+      <div class="notice warn"><strong>${qty(total)} on order.</strong> If this stock came from an order, tap <strong>Receive this delivery</strong>. Do not use Add as well, or the stock is counted twice.</div>
+      ${cards}
+      <div class="actions"><button class="btn secondary" type="button" id="onOrderAddAnyway">Not from an order: add stock</button><button class="btn ghost" type="button" data-close>Cancel</button></div>`);
+    document.querySelectorAll('[data-onorder-receive]').forEach(b=>b.onclick=()=>openReceiveOrder(b.dataset.onorderReceive));
+    document.getElementById('onOrderAddAnyway').onclick=()=>openStockAction(item,'ADD',positionId);
+  }
   async function requestStockAction(item,type,positionId=null){
+    if(type==='ADD'&&openOrdersForItem(item.id).length)return showOnOrderBeforeAdd(item,positionId);
     if(type!=='USE'||!safetyBridgeEnabled()||!safetyLinksForItem(item.id).length)return openStockAction(item,type,positionId);
     try{
       const result=await checkSafetyBeforeUse(item);

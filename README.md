@@ -1,3 +1,7 @@
+## v8.7.39 · Add stock when an order is open
+
+Tapping **Add** for an item with an open order (on order or part received) first shows **This item is on order**, with a **Receive this delivery** button for each order. **Not from an order: add stock** carries on to Add as before. Requests that are not yet ordered do not trigger it. No database change. Test: `tests/on-order-add.test.cjs`.
+
 ## v8.7.38 · Sign-out clears saved data
 
 Signing out removes the offline copy of stock and staff details. Stock actions waiting to send are kept, with a warning. The service worker no longer stores database, login or function replies, and the new cache name drops earlier ones. No database change. Test: `tests/sign-out.test.cjs`.
